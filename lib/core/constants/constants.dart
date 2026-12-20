@@ -11,11 +11,7 @@ class AppConstants {
 
   static String get apiBaseUrl {
     final configuredUrl = renderApiBaseUrl.trim();
-    final defaultUrl = kIsWeb
-        ? 'http://localhost:3000/api'
-        : defaultTargetPlatform == TargetPlatform.android
-        ? 'http://10.0.2.2:3000/api'
-        : 'http://localhost:3000/api';
+    const defaultUrl = 'https://dgs-online-bank.onrender.com/api';
     return resolveApiBaseUrl(
       configuredUrl: configuredUrl.isEmpty ? defaultUrl : configuredUrl,
       isWeb: kIsWeb,
