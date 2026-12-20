@@ -1,4 +1,4 @@
-```javascript
+
 require('dotenv').config();
 
 const { createApp, notifyReadyPlans } = require('./app');
@@ -79,4 +79,3 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
 start();
-```
