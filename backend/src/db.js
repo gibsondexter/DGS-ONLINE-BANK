@@ -15,7 +15,9 @@ function createPool() {
   try {
     databaseUrl = new URL(connectionString);
   } catch {
-    throw new Error('DATABASE_URL must be a valid PostgreSQL connection URI.');
+    throw new Error(
+      'DATABASE_URL must be a valid PostgreSQL connection URI.'
+    );
   }
 
   if (!['postgres:', 'postgresql:'].includes(databaseUrl.protocol)) {
@@ -23,7 +25,7 @@ function createPool() {
   }
 
   const sslEnabled = process.env.DATABASE_SSL === 'true';
-  const sslCaPath = (process.env.DATABASE_SSL_CA || '').trim();
+  const sslCa = (process.env.DATABASE_SSL_CA || '').trim();
 
   let ssl;
 
@@ -32,16 +34,24 @@ function createPool() {
       rejectUnauthorized: true,
     };
 
-    if (sslCaPath) {
-      const resolvedCaPath = path.isAbsolute(sslCaPath)
-        ? sslCaPath
-        : path.resolve(process.cwd(), sslCaPath);
+    if (sslCa) {
+      if (sslCa.includes('BEGIN CERTIFICATE')) {
+        // Certificate supplied directly through Render environment variables.
+        ssl.ca = sslCa.replace(/\\n/g, '\n');
+      } else {
+        // Certificate supplied through a local file path.
+        const resolvedCaPath = path.isAbsolute(sslCa)
+          ? sslCa
+          : path.resolve(process.cwd(), sslCa);
 
-      if (!fs.existsSync(resolvedCaPath)) {
-        throw new Error(`Database SSL certificate not found: ${resolvedCaPath}`);
+        if (!fs.existsSync(resolvedCaPath)) {
+          throw new Error(
+            'Database SSL certificate not found: ' + resolvedCaPath
+          );
+        }
+
+        ssl.ca = fs.readFileSync(resolvedCaPath, 'utf8');
       }
-
-      ssl.ca = fs.readFileSync(resolvedCaPath, 'utf8');
     }
   }
 
