@@ -7,6 +7,8 @@ class AppConstants {
   static const String renderApiBaseUrl = String.fromEnvironment('API_BASE_URL');
   static const String googleClientId = String.fromEnvironment(
     'GOOGLE_CLIENT_ID',
+    defaultValue:
+        '908481690211-njn7e50tblb6f98l1dhr9eulrpcsqvbp.apps.googleusercontent.com',
   );
 
   static String get apiBaseUrl {

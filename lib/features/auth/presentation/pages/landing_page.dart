@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/google_continue_button.dart';
 import 'login_page.dart';
 import 'register_page.dart';
 
@@ -25,7 +26,11 @@ class LandingPage extends StatelessWidget {
                   child: isWide
                       ? Row(
                           children: [
-                            const Expanded(child: _LandingContent()),
+                            const Expanded(
+                              child: SingleChildScrollView(
+                                child: _LandingContent(),
+                              ),
+                            ),
                             const SizedBox(width: 64),
                             Expanded(
                               child: AspectRatio(
@@ -96,7 +101,28 @@ class _LandingContent extends StatelessWidget {
             fontWeight: FontWeight.w600,
           ),
         ),
-        const SizedBox(height: 36),
+        const SizedBox(height: 30),
+        const GoogleContinueButton(),
+        const SizedBox(height: 18),
+        const Row(
+          children: [
+            Expanded(child: Divider(color: Color(0xFFD9DEE5))),
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: 14),
+              child: Text(
+                'OR CONTINUE WITH EMAIL',
+                style: TextStyle(
+                  color: Color(0xFF6B7280),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.7,
+                ),
+              ),
+            ),
+            Expanded(child: Divider(color: Color(0xFFD9DEE5))),
+          ],
+        ),
+        const SizedBox(height: 18),
         SizedBox(
           width: double.infinity,
           child: ElevatedButton(
@@ -107,6 +133,10 @@ class _LandingContent extends StatelessWidget {
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.black,
               foregroundColor: Colors.white,
+              minimumSize: const Size(double.infinity, 56),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
             child: const Text('Create account'),
           ),

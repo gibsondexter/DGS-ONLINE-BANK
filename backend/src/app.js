@@ -408,7 +408,25 @@ function createApp(
   app.use(helmet());
   app.use(cors({
     origin(origin, callback) {
-      if (!origin || allowAllOrigins || configuredOrigins.includes(origin)) {
+      let isLocalDevelopmentOrigin = false;
+      if (origin) {
+        try {
+          const hostname = new URL(origin).hostname;
+          isLocalDevelopmentOrigin = [
+            'localhost',
+            '127.0.0.1',
+            '[::1]',
+          ].includes(hostname);
+        } catch {
+          isLocalDevelopmentOrigin = false;
+        }
+      }
+      if (
+        !origin ||
+        allowAllOrigins ||
+        configuredOrigins.includes(origin) ||
+        isLocalDevelopmentOrigin
+      ) {
         return callback(null, true);
       }
       return callback(new Error('Origin is not allowed by CORS.'));
