@@ -33,7 +33,9 @@ async function start() {
     }, 60 * 1000);
 
     server = app.listen(port, '0.0.0.0', () => {
-      console.log(`DGS Online Bank API listening on port ${port}.`);
+      console.log(
+        'DGS Online Bank API listening on port ' + port + '.'
+      );
     });
 
     server.on('error', (error) => {
@@ -55,7 +57,7 @@ async function shutdown(signal) {
 
   shuttingDown = true;
 
-  console.log(`${signal} received. Shutting down gracefully...`);
+  console.log(signal + ' received. Shutting down gracefully...');
 
   if (notificationTimer) {
     clearInterval(notificationTimer);
