@@ -1,0 +1,83 @@
+import '../../../../core/api/api_client.dart';
+import '../../domain/entities/transaction_entity.dart';
+import '../../domain/repositories/transaction_repository.dart';
+import '../models/transaction_model.dart';
+
+class TransactionRepositoryImpl implements TransactionRepository {
+  TransactionRepositoryImpl(this._apiClient);
+
+  final ApiClient _apiClient;
+
+  @override
+  Future<DepositSession> initiateDeposit({
+    required int amount,
+    required String planId,
+  }) async {
+    final response = await _apiClient.post('/transactions/deposit', {
+      'amount': amount,
+      'plan_id': planId,
+    });
+    final rawData = response['data'];
+    if (rawData is! Map) {
+      throw const FormatException(
+        'The API returned an invalid deposit session.',
+      );
+    }
+    final data = Map<String, dynamic>.from(rawData);
+    final checkoutUrl = data['checkout_url'];
+    if (checkoutUrl is! String || checkoutUrl.isEmpty) {
+      throw const FormatException('The API did not return a checkout link.');
+    }
+    return DepositSession(
+      transaction: TransactionModel.fromJson(data),
+      checkoutUrl: checkoutUrl,
+    );
+  }
+
+  @override
+  Future<List<TransactionEntity>> getTransactions() async {
+    final response = await _apiClient.get('/transactions');
+    final rawData = response['data'];
+    if (rawData is! List) {
+      throw const FormatException(
+        'The API returned invalid transaction history.',
+      );
+    }
+    return rawData
+        .map(
+          (item) =>
+              TransactionModel.fromJson(Map<String, dynamic>.from(item as Map)),
+        )
+        .toList();
+  }
+
+  @override
+  Future<TransactionEntity> getTransaction(String id) async {
+    final response = await _apiClient.get('/transactions/$id');
+    final rawData = response['data'];
+    if (rawData is! Map) {
+      throw const FormatException('The API returned an invalid transaction.');
+    }
+    return TransactionModel.fromJson(Map<String, dynamic>.from(rawData));
+  }
+
+  @override
+  Future<TransactionEntity> requestWithdrawal({
+    required String planId,
+    required String destinationType,
+    required String destinationDetails,
+  }) async {
+    final response = await _apiClient.post('/transactions/withdraw', {
+      'plan_id': planId,
+      'destination_type': destinationType,
+      'destination_details': destinationDetails,
+    });
+    final rawData = response['data'];
+    if (rawData is! Map) {
+      throw const FormatException(
+        'The API returned an invalid withdrawal request.',
+      );
+    }
+    return TransactionModel.fromJson(Map<String, dynamic>.from(rawData));
+  }
+}

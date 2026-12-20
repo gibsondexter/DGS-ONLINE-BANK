@@ -1,0 +1,58 @@
+import 'package:flutter/foundation.dart';
+import '../../domain/entities/transaction_entity.dart';
+import '../../domain/repositories/transaction_repository.dart';
+
+class TransactionProvider extends ChangeNotifier {
+  TransactionProvider(this._repository);
+
+  final TransactionRepository _repository;
+  List<TransactionEntity> _transactions = const [];
+  bool _isLoading = false;
+  String? _error;
+
+  List<TransactionEntity> get transactions => _transactions;
+  bool get isLoading => _isLoading;
+  String? get error => _error;
+
+  Future<void> loadTransactions() async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      _transactions = await _repository.getTransactions();
+      _error = null;
+    } catch (error) {
+      _error = error.toString();
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<DepositSession> initiateDeposit({
+    required int amount,
+    required String planId,
+  }) {
+    return _repository.initiateDeposit(amount: amount, planId: planId);
+  }
+
+  Future<TransactionEntity> requestWithdrawal({
+    required String planId,
+    required String destinationType,
+    required String destinationDetails,
+  }) {
+    return _repository.requestWithdrawal(
+      planId: planId,
+      destinationType: destinationType,
+      destinationDetails: destinationDetails,
+    );
+  }
+
+  Future<void> refreshTransaction(String id) async {
+    final transaction = await _repository.getTransaction(id);
+    _transactions = [
+      transaction,
+      ..._transactions.where((item) => item.id != id),
+    ];
+    notifyListeners();
+  }
+}

@@ -1,0 +1,5 @@
+node_modules/
+.env
+supabase-ca.crt
+npm-debug.log*
+

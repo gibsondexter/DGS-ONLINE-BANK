@@ -1,0 +1,921 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../../../core/theme/app_theme.dart';
+import '../../../auth/domain/entities/user_entity.dart';
+import '../../../auth/presentation/providers/auth_provider.dart';
+import '../../../savings/domain/entities/savings_plan.dart';
+import '../../../savings/presentation/pages/create_plan_page.dart';
+import '../../../savings/presentation/providers/savings_provider.dart';
+import '../../../transactions/domain/entities/transaction_entity.dart';
+import '../../../transactions/presentation/providers/transaction_provider.dart';
+
+enum _DashboardSection { home, history, statements, profile }
+
+class DashboardPage extends StatefulWidget {
+  const DashboardPage({super.key});
+
+  @override
+  State<DashboardPage> createState() => _DashboardPageState();
+}
+
+class _DashboardPageState extends State<DashboardPage> {
+  bool _hasLoadedPlans = false;
+  bool _hasLoadedTransactions = false;
+  bool _isStartingDeposit = false;
+  _DashboardSection _selectedSection = _DashboardSection.home;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadSavingsPlans());
+  }
+
+  Future<void> _loadSavingsPlans() async {
+    final user = context.read<AuthProvider>().user;
+    if (user == null) {
+      setState(() => _hasLoadedPlans = true);
+      return;
+    }
+
+    final savingsProvider = context.read<SavingsProvider>();
+    await savingsProvider.fetchPlans(user.id);
+    if (!mounted) return;
+    setState(() => _hasLoadedPlans = true);
+    if (savingsProvider.error == null && savingsProvider.plans.isNotEmpty) {
+      await _loadTransactions();
+    }
+  }
+
+  Future<void> _loadTransactions() async {
+    if (_hasLoadedTransactions) return;
+    _hasLoadedTransactions = true;
+    await context.read<TransactionProvider>().loadTransactions();
+  }
+
+  Future<void> _openCreatePlan() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const CreatePlanPage()),
+    );
+    if (!mounted) return;
+    if (context.read<SavingsProvider>().plans.isNotEmpty) {
+      await _loadTransactions();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = context.watch<AuthProvider>().user;
+    final savingsProvider = context.watch<SavingsProvider>();
+    final hasSavingsPlan = savingsProvider.plans.isNotEmpty;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_titleForSection()),
+        actions: [
+          IconButton(
+            tooltip: 'Sign out',
+            icon: const Icon(Icons.logout),
+            onPressed: () => context.read<AuthProvider>().signOut(),
+          ),
+        ],
+      ),
+      drawer: _hasLoadedPlans && hasSavingsPlan ? _buildDrawer(user) : null,
+      body: !_hasLoadedPlans || (savingsProvider.isLoading && !hasSavingsPlan)
+          ? const Center(child: CircularProgressIndicator())
+          : savingsProvider.error != null && !hasSavingsPlan
+          ? _buildPlanLoadError(savingsProvider.error!)
+          : !hasSavingsPlan
+          ? _buildPlanSetup(user?.fullName ?? 'there')
+          : _buildSelectedSection(user, savingsProvider),
+    );
+  }
+
+  String _titleForSection() => switch (_selectedSection) {
+    _DashboardSection.home => 'DGS ONLINE BANK',
+    _DashboardSection.history => 'History',
+    _DashboardSection.statements => 'Statements',
+    _DashboardSection.profile => 'Profile',
+  };
+
+  Widget _buildSelectedSection(
+    UserEntity? user,
+    SavingsProvider savingsProvider,
+  ) {
+    return switch (_selectedSection) {
+      _DashboardSection.home => _buildHome(user, savingsProvider),
+      _DashboardSection.history => _buildTransactionHistory(),
+      _DashboardSection.statements => _buildStatements(user),
+      _DashboardSection.profile => _buildProfile(user),
+    };
+  }
+
+  Widget _buildPlanLoadError(String error) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.cloud_off_outlined, size: 44),
+            const SizedBox(height: 12),
+            const Text(
+              'Could not load your savings plans.',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Text(error, textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              onPressed: _loadSavingsPlans,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Try again'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlanSetup(String name) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF1F4F7),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.savings_outlined,
+                  size: 44,
+                  color: AppTheme.primaryBlue,
+                ),
+              ),
+              const SizedBox(height: 24),
+              Text(
+                'Welcome, $name',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  color: AppTheme.primaryBlue,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Create your first savings plan to unlock your dashboard and deposits.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppTheme.textGrey, height: 1.5),
+              ),
+              const SizedBox(height: 24),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: _openCreatePlan,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Create savings plan'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Drawer _buildDrawer(UserEntity? user) {
+    return Drawer(
+      child: SafeArea(
+        child: Column(
+          children: [
+            DrawerHeader(
+              margin: EdgeInsets.zero,
+              decoration: const BoxDecoration(color: AppTheme.primaryBlue),
+              child: Align(
+                alignment: Alignment.bottomLeft,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.account_balance_wallet_outlined,
+                      color: Colors.white,
+                      size: 32,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      user?.fullName ?? 'DGS Online Bank',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (user != null)
+                      Text(
+                        user.email,
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            _drawerItem(
+              icon: Icons.dashboard_outlined,
+              label: 'Dashboard',
+              section: _DashboardSection.home,
+            ),
+            _drawerItem(
+              icon: Icons.history,
+              label: 'History',
+              section: _DashboardSection.history,
+            ),
+            _drawerItem(
+              icon: Icons.receipt_long_outlined,
+              label: 'Statements',
+              section: _DashboardSection.statements,
+            ),
+            _drawerItem(
+              icon: Icons.person_outline,
+              label: 'Profile',
+              section: _DashboardSection.profile,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _drawerItem({
+    required IconData icon,
+    required String label,
+    required _DashboardSection section,
+  }) {
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(label),
+      selected: _selectedSection == section,
+      onTap: () {
+        Navigator.of(context).pop();
+        setState(() => _selectedSection = section);
+      },
+    );
+  }
+
+  Widget _buildHome(UserEntity? user, SavingsProvider savingsProvider) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildWelcomeHeader(user?.fullName ?? 'User'),
+          const SizedBox(height: 24),
+          _buildBalanceCard(
+            savingsProvider.totalBalance,
+            savingsProvider.plans,
+          ),
+          const SizedBox(height: 28),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => setState(
+                  () => _selectedSection = _DashboardSection.history,
+                ),
+                icon: const Icon(Icons.history),
+                label: const Text('History'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => setState(
+                  () => _selectedSection = _DashboardSection.statements,
+                ),
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('Statements'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 28),
+          _buildTransactionList(title: 'Recent transactions', limit: 5),
+          const SizedBox(height: 28),
+          Text(
+            'My savings plan',
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          ...savingsProvider.plans.map(_buildSavingsPlanCard),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProfile(UserEntity? user) {
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        const CircleAvatar(
+          radius: 34,
+          backgroundColor: Color(0xFFF1F4F7),
+          child: Icon(
+            Icons.person_outline,
+            size: 38,
+            color: AppTheme.primaryBlue,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Center(
+          child: Text(
+            user?.fullName ?? 'Account holder',
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+          ),
+        ),
+        const SizedBox(height: 24),
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.person_outline),
+                title: const Text('Full name'),
+                subtitle: Text(user?.fullName ?? 'Not available'),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.email_outlined),
+                title: const Text('Email'),
+                subtitle: Text(user?.email ?? 'Not available'),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.phone_outlined),
+                title: const Text('Phone number'),
+                subtitle: Text(
+                  (user?.phoneNumber?.isNotEmpty ?? false)
+                      ? user!.phoneNumber!
+                      : 'Not added',
+                ),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.calendar_today_outlined),
+                title: const Text('Member since'),
+                subtitle: Text(
+                  user == null
+                      ? 'Not available'
+                      : MaterialLocalizations.of(
+                          context,
+                        ).formatMediumDate(user.createdAt),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStatements(UserEntity? user) {
+    final provider = context.watch<TransactionProvider>();
+    final completed = provider.transactions
+        .where((transaction) => transaction.status == 'success')
+        .fold<int>(
+          0,
+          (total, transaction) =>
+              total +
+              (transaction.transactionType == 'withdrawal'
+                  ? -transaction.amount
+                  : transaction.amount),
+        );
+
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Text(
+          'Account statement',
+          style: Theme.of(
+            context,
+          ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          user?.email ?? '',
+          style: const TextStyle(color: AppTheme.textGrey),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Verified net activity in loaded history'),
+                const SizedBox(height: 6),
+                Text(
+                  'MWK $completed',
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    color: AppTheme.primaryBlue,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        _buildTransactionList(
+          title: 'Verified deposits and withdrawals',
+          successfulOnly: true,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTransactionHistory() {
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [_buildTransactionList(title: 'All transactions')],
+    );
+  }
+
+  Widget _buildTransactionList({
+    required String title,
+    int? limit,
+    bool successfulOnly = false,
+  }) {
+    final provider = context.watch<TransactionProvider>();
+    final visibleTransactions = successfulOnly
+        ? provider.transactions
+              .where((transaction) => transaction.status == 'success')
+              .toList()
+        : provider.transactions;
+    final transactions = limit == null
+        ? visibleTransactions
+        : visibleTransactions.take(limit).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+              ),
+            ),
+            if (limit == null)
+              IconButton(
+                tooltip: 'Refresh transactions',
+                onPressed: provider.isLoading
+                    ? null
+                    : provider.loadTransactions,
+                icon: const Icon(Icons.refresh),
+              )
+            else
+              TextButton(
+                onPressed: () => setState(
+                  () => _selectedSection = _DashboardSection.history,
+                ),
+                child: const Text('View all'),
+              ),
+          ],
+        ),
+        if (provider.isLoading && visibleTransactions.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(20),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (provider.error != null && visibleTransactions.isEmpty)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Could not load transactions'),
+            subtitle: Text(provider.error!),
+            trailing: IconButton(
+              tooltip: 'Try again',
+              onPressed: provider.loadTransactions,
+              icon: const Icon(Icons.refresh),
+            ),
+          )
+        else if (transactions.isEmpty && successfulOnly)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              'Verified deposits and completed withdrawals will appear here.',
+            ),
+          )
+        else if (transactions.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Text('Your transactions will appear here.'),
+          )
+        else
+          ...transactions.map(
+            (transaction) => _transactionTile(context, transaction),
+          ),
+      ],
+    );
+  }
+
+  Widget _transactionTile(BuildContext context, TransactionEntity transaction) {
+    final statusLabel = switch (transaction.status) {
+      'success' => 'Completed',
+      'failed' => 'Failed',
+      _ => 'Pending · tap to check',
+    };
+    final isWithdrawal = transaction.transactionType == 'withdrawal';
+    final isSuccessful = transaction.status == 'success';
+
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Container(
+        width: 42,
+        height: 42,
+        decoration: BoxDecoration(
+          color: const Color(0xFFF1F4F7),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Icon(
+          isWithdrawal ? Icons.north_east_rounded : Icons.south_west_rounded,
+          color: AppTheme.primaryBlue,
+        ),
+      ),
+      title: Text(
+        '${isWithdrawal ? 'Withdrawal' : 'Deposit'} · '
+        '${isSuccessful ? (isWithdrawal ? '-' : '+') : ''}'
+        '${transaction.currency} ${transaction.amount}',
+        style: const TextStyle(fontWeight: FontWeight.w600),
+      ),
+      subtitle: Text(statusLabel),
+      trailing: Text(
+        MaterialLocalizations.of(
+          context,
+        ).formatShortDate(transaction.createdAt),
+        style: const TextStyle(fontSize: 12, color: AppTheme.textGrey),
+      ),
+      onTap: transaction.status == 'pending' && !isWithdrawal
+          ? () => _refreshTransaction(context, transaction)
+          : null,
+    );
+  }
+
+  Widget _buildSavingsPlanCard(SavingsPlan plan) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    plan.name,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Text('${(plan.progress * 100).round()}%'),
+              ],
+            ),
+            const SizedBox(height: 12),
+            LinearProgressIndicator(value: plan.progress),
+            const SizedBox(height: 8),
+            Text(
+              'MWK ${plan.currentBalance.toStringAsFixed(2)} of '
+              'MWK ${plan.targetAmount.toStringAsFixed(2)}',
+              style: const TextStyle(color: AppTheme.textGrey, fontSize: 13),
+            ),
+            if (plan.canWithdraw() &&
+                plan.currentBalance > 0 &&
+                !plan.withdrawalRequested) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => _requestWithdrawal(plan),
+                  icon: const Icon(Icons.account_balance_wallet_outlined),
+                  label: const Text('Withdraw'),
+                ),
+              ),
+            ],
+            if (plan.withdrawalRequested) ...[
+              const SizedBox(height: 12),
+              const Text(
+                'Withdrawal request pending payout confirmation.',
+                style: TextStyle(color: AppTheme.textGrey),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _refreshTransaction(
+    BuildContext context,
+    TransactionEntity transaction,
+  ) async {
+    final provider = context.read<TransactionProvider>();
+    final savingsProvider = context.read<SavingsProvider>();
+    final userId = context.read<AuthProvider>().user?.id;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await provider.refreshTransaction(transaction.id);
+      if (transaction.status == 'pending' &&
+          transaction.transactionType == 'deposit' &&
+          userId != null) {
+        await savingsProvider.fetchPlans(userId);
+      }
+    } catch (error) {
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    }
+  }
+
+  Future<void> _startDeposit() async {
+    final transactionProvider = context.read<TransactionProvider>();
+    final plans = context.read<SavingsProvider>().plans;
+    if (plans.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final amountController = TextEditingController();
+    var selectedPlanId = plans.first.id;
+    final result = await showDialog<({String amount, String planId})>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Deposit to a savings plan'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: selectedPlanId,
+                decoration: const InputDecoration(labelText: 'Savings plan'),
+                items: plans
+                    .map(
+                      (plan) => DropdownMenuItem(
+                        value: plan.id,
+                        child: Text(plan.name, overflow: TextOverflow.ellipsis),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (value) {
+                  if (value != null) {
+                    setDialogState(() => selectedPlanId = value);
+                  }
+                },
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: amountController,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Amount in MWK',
+                  hintText: 'Any amount',
+                  prefixIcon: Icon(Icons.payments_outlined),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext, (
+                amount: amountController.text.trim(),
+                planId: selectedPlanId,
+              )),
+              child: const Text('Continue to payment'),
+            ),
+          ],
+        ),
+      ),
+    );
+    amountController.dispose();
+    if (result == null) return;
+
+    final amount = int.tryParse(result.amount);
+    if (amount == null || amount <= 0) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Enter a valid whole-number amount.')),
+      );
+      return;
+    }
+
+    setState(() => _isStartingDeposit = true);
+    try {
+      final session = await transactionProvider.initiateDeposit(
+        amount: amount,
+        planId: result.planId,
+      );
+      if (!mounted) return;
+      final checkoutOpened = await launchUrl(
+        Uri.parse(session.checkoutUrl),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!mounted) return;
+      if (!checkoutOpened) {
+        throw Exception('Could not open the PayChangu checkout page.');
+      }
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Checkout opened. Your deposit stays pending until verified.',
+          ),
+        ),
+      );
+      await transactionProvider.loadTransactions();
+    } catch (error) {
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _isStartingDeposit = false);
+    }
+  }
+
+  Widget _buildWelcomeHeader(String name) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Welcome back', style: TextStyle(color: AppTheme.textGrey)),
+        Text(
+          name,
+          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _requestWithdrawal(SavingsPlan plan) async {
+    final detailsController = TextEditingController();
+    var destinationType = 'mobile_money';
+    final messenger = ScaffoldMessenger.of(context);
+    final transactionProvider = context.read<TransactionProvider>();
+    final details = await showDialog<({String type, String details})>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text('Withdraw from ${plan.name}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Available: MWK ${plan.currentBalance.toStringAsFixed(2)}'),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: destinationType,
+                decoration: const InputDecoration(labelText: 'Send to'),
+                items: const [
+                  DropdownMenuItem(
+                    value: 'mobile_money',
+                    child: Text('Mobile money'),
+                  ),
+                  DropdownMenuItem(value: 'bank', child: Text('Bank account')),
+                ],
+                onChanged: (value) {
+                  if (value != null) {
+                    setDialogState(() => destinationType = value);
+                  }
+                },
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: detailsController,
+                decoration: InputDecoration(
+                  labelText: destinationType == 'bank'
+                      ? 'Bank account details'
+                      : 'Mobile money number',
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'This request is recorded as pending. It is not marked paid until the payout is confirmed.',
+                style: TextStyle(fontSize: 12),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext, (
+                type: destinationType,
+                details: detailsController.text.trim(),
+              )),
+              child: const Text('Request withdrawal'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final destinationDetails = detailsController.text.trim();
+    detailsController.dispose();
+    if (details == null) return;
+    if (destinationDetails.length < 5) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Enter valid payout details.')),
+      );
+      return;
+    }
+
+    try {
+      await transactionProvider.requestWithdrawal(
+        planId: plan.id,
+        destinationType: details.type,
+        destinationDetails: destinationDetails,
+      );
+      if (!mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Withdrawal recorded as pending payout confirmation.'),
+        ),
+      );
+      await transactionProvider.loadTransactions();
+    } catch (error) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text(error.toString())));
+    }
+  }
+
+  Widget _buildBalanceCard(double balance, List<SavingsPlan> plans) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: AppTheme.primaryBlue,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: AppTheme.primaryBlue.withValues(alpha: 0.3),
+            blurRadius: 10,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Total savings', style: TextStyle(color: Colors.white70)),
+          const SizedBox(height: 8),
+          Text(
+            'MWK ${balance.toStringAsFixed(2)}',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 30,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: _isStartingDeposit ? null : _startDeposit,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: AppTheme.primaryBlue,
+                disabledBackgroundColor: Colors.white70,
+                minimumSize: const Size(0, 52),
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              child: _isStartingDeposit
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.add_circle_outline, size: 20),
+                        SizedBox(width: 8),
+                        Text(
+                          'Deposit money',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
