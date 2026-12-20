@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
-import '../widgets/google_continue_button.dart';
 import 'forgot_password_page.dart';
 import 'verify_email_page.dart';
 
@@ -45,19 +44,7 @@ class _LoginPageState extends State<LoginPage> {
                 ).textTheme.displayLarge?.copyWith(fontSize: 28),
               ),
               const SizedBox(height: 24),
-              const GoogleContinueButton(),
-              const SizedBox(height: 20),
-              const Row(
-                children: [
-                  Expanded(child: Divider()),
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 12),
-                    child: Text('OR SIGN IN WITH EMAIL'),
-                  ),
-                  Expanded(child: Divider()),
-                ],
-              ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 4),
               TextFormField(
                 controller: _emailController,
                 decoration: const InputDecoration(

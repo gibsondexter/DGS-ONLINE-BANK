@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
-import '../widgets/google_continue_button.dart';
 import 'login_page.dart';
 
 class RegisterPage extends StatefulWidget {
@@ -53,19 +52,7 @@ class _RegisterPageState extends State<RegisterPage> {
               const SizedBox(height: 10),
               const Text('Start your professional saving journey today.'),
               const SizedBox(height: 20),
-              const GoogleContinueButton(),
-              const SizedBox(height: 24),
-              const Row(
-                children: [
-                  Expanded(child: Divider()),
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 12),
-                    child: Text('OR CONTINUE WITH EMAIL'),
-                  ),
-                  Expanded(child: Divider()),
-                ],
-              ),
-              const SizedBox(height: 40),
+              const SizedBox(height: 4),
               TextFormField(
                 controller: _fullNameController,
                 decoration: const InputDecoration(labelText: 'Full Name'),
