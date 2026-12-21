@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS savings_plans (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
-  target_amount NUMERIC(14, 2) NOT NULL CHECK (target_amount > 0),
+  target_amount NUMERIC(14, 2) CHECK (target_amount IS NULL OR target_amount > 0),
   target_date DATE,
   current_balance NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (current_balance >= 0),
   daily_amount NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (daily_amount >= 0),
@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS savings_plans (
 
 ALTER TABLE savings_plans
   ADD COLUMN IF NOT EXISTS ready_email_sent_at TIMESTAMPTZ;
+
+ALTER TABLE savings_plans ALTER COLUMN target_amount DROP NOT NULL;
+ALTER TABLE savings_plans
+  DROP CONSTRAINT IF EXISTS savings_plans_target_amount_check;
+ALTER TABLE savings_plans
+  ADD CONSTRAINT savings_plans_target_amount_check
+  CHECK (target_amount IS NULL OR target_amount > 0);
 
 CREATE INDEX IF NOT EXISTS savings_plans_user_created_idx
   ON savings_plans (user_id, created_at DESC);

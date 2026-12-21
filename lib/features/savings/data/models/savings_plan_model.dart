@@ -20,11 +20,15 @@ class SavingsPlanModel extends SavingsPlan {
       id: json['id'],
       userId: json['user_id'],
       name: json['name'],
-      targetAmount: (json['target_amount'] as num).toDouble(),
-      targetDate: json['target_date'] != null ? DateTime.parse(json['target_date']) : null,
+      targetAmount: (json['target_amount'] as num?)?.toDouble(),
+      targetDate: json['target_date'] != null
+          ? DateTime.parse(json['target_date'])
+          : null,
       currentBalance: (json['current_balance'] as num).toDouble(),
       dailyAmount: (json['daily_amount'] as num? ?? 0.0).toDouble(),
-      type: PlanType.values.firstWhere((e) => e.toString().split('.').last == json['type']),
+      type: PlanType.values.firstWhere(
+        (e) => e.toString().split('.').last == json['type'],
+      ),
       isLocked: json['is_locked'] ?? true,
       withdrawalRequested: json['withdrawal_requested'] == true,
       createdAt: DateTime.parse(json['created_at']),

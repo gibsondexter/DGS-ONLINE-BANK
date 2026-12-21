@@ -45,8 +45,10 @@ CSV from Flutter Web. Administrator removal is not exposed in the dashboard.
 ## Google sign-in
 
 Create a Google OAuth **Web application** client in Google Cloud. Add the
-local Flutter origin (for example `http://localhost:7357`) to its authorized
-JavaScript origins. Run Flutter with
+local Flutter origins `http://localhost` and `http://localhost:7357` to its
+authorized JavaScript origins. Add the deployed web app's exact HTTPS origin
+there too. If the OAuth consent screen is in testing mode, add the Google
+account you are signing in with as a test user. Run Flutter with
 `--dart-define=GOOGLE_CLIENT_ID=<web-client-id>` and set the same ID in
 `GOOGLE_CLIENT_IDS` in the backend environment. Start Chrome with a fixed
 port and explicitly point it at the local API:

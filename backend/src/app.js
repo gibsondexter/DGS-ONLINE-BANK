@@ -48,10 +48,28 @@ const resetPasswordSchema = z.object({
 
 const savingsPlanSchema = z.object({
   name: z.string().trim().min(1).max(100),
-  target_amount: z.coerce.number().finite().positive(),
+  target_amount: z.union([
+    z.coerce.number().finite().positive(),
+    z.null(),
+  ]).optional(),
   target_date: z.string().date().nullable().optional(),
   daily_amount: z.coerce.number().finite().nonnegative().default(0),
   type: z.enum(['amountReached', 'dateReached']),
+}).superRefine((plan, context) => {
+  if (plan.type === 'amountReached' && plan.target_amount == null) {
+    context.addIssue({
+      code: 'custom',
+      path: ['target_amount'],
+      message: 'A target amount is required for amount-based plans.',
+    });
+  }
+  if (plan.type === 'dateReached' && !plan.target_date) {
+    context.addIssue({
+      code: 'custom',
+      path: ['target_date'],
+      message: 'A target date is required for date-based plans.',
+    });
+  }
 });
 
 const depositSchema = z.object({
@@ -1554,7 +1572,7 @@ async function recordAdminAccess(pool, adminUserId, action, targetUserId = null)
 function toSavingsPlanJson(row) {
   return {
     ...row,
-    target_amount: Number(row.target_amount),
+    target_amount: row.target_amount == null ? null : Number(row.target_amount),
     current_balance: Number(row.current_balance),
     daily_amount: Number(row.daily_amount),
     withdrawal_ready: row.withdrawal_ready ?? (

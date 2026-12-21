@@ -4,7 +4,7 @@ class SavingsPlan {
   final String id;
   final String userId;
   final String name;
-  final double targetAmount;
+  final double? targetAmount;
   final DateTime? targetDate;
   final double currentBalance;
   final double dailyAmount; // Added for daily deposit settings
@@ -17,7 +17,7 @@ class SavingsPlan {
     required this.id,
     required this.userId,
     required this.name,
-    required this.targetAmount,
+    this.targetAmount,
     this.targetDate,
     required this.currentBalance,
     this.dailyAmount = 0.0,
@@ -29,7 +29,7 @@ class SavingsPlan {
 
   bool canWithdraw() {
     if (type == PlanType.amountReached) {
-      return currentBalance >= targetAmount;
+      return targetAmount != null && currentBalance >= targetAmount!;
     } else {
       if (targetDate == null) return false;
       final now = DateTime.now();
@@ -43,8 +43,8 @@ class SavingsPlan {
 
   double get progress {
     if (type == PlanType.amountReached) {
-      if (targetAmount == 0) return 0.0;
-      return (currentBalance / targetAmount).clamp(0.0, 1.0);
+      if (targetAmount == null || targetAmount == 0) return 0.0;
+      return (currentBalance / targetAmount!).clamp(0.0, 1.0);
     } else {
       if (targetDate == null) return 0.0;
       final totalDuration = targetDate!.difference(createdAt).inSeconds;

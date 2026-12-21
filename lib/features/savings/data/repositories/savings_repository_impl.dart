@@ -20,8 +20,10 @@ class SavingsRepositoryImpl implements SavingsRepository {
     await _apiClient.post('/savings/plans', {
       'user_id': plan.userId,
       'name': plan.name,
-      'target_amount': plan.targetAmount,
-      'target_date': plan.targetDate?.toIso8601String(),
+      'target_amount': plan.type == PlanType.amountReached
+          ? plan.targetAmount
+          : null,
+      'target_date': plan.targetDate?.toIso8601String().split('T').first,
       'daily_amount': plan.dailyAmount,
       'type': plan.type.toString().split('.').last,
     });

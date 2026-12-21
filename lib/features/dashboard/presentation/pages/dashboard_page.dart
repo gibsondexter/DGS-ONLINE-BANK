@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/theme/app_theme.dart';
@@ -591,10 +592,18 @@ class _DashboardPageState extends State<DashboardPage> {
             LinearProgressIndicator(value: plan.progress),
             const SizedBox(height: 8),
             Text(
-              'MWK ${plan.currentBalance.toStringAsFixed(2)} of '
-              'MWK ${plan.targetAmount.toStringAsFixed(2)}',
+              plan.type == PlanType.amountReached
+                  ? 'MWK ${plan.currentBalance.toStringAsFixed(2)} of '
+                        'MWK ${plan.targetAmount!.toStringAsFixed(2)}'
+                  : 'Saved: MWK ${plan.currentBalance.toStringAsFixed(2)} · '
+                        'Withdrawal date: ${DateFormat('yyyy-MM-dd').format(plan.targetDate!)}',
               style: const TextStyle(color: AppTheme.textGrey, fontSize: 13),
             ),
+            if (plan.dailyAmount > 0)
+              Text(
+                'Daily savings goal: MWK ${plan.dailyAmount.toStringAsFixed(2)}',
+                style: const TextStyle(color: AppTheme.textGrey, fontSize: 13),
+              ),
             if (plan.canWithdraw() &&
                 plan.currentBalance > 0 &&
                 !plan.withdrawalRequested) ...[

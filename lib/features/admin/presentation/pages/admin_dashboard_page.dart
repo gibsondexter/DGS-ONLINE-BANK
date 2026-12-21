@@ -349,7 +349,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                       contentPadding: EdgeInsets.zero,
                       title: Text(plan['name'] as String),
                       subtitle: Text(
-                        'Balance MWK ${plan['current_balance']} / Target MWK ${plan['target_amount']}',
+                        plan['target_amount'] == null
+                            ? 'Balance MWK ${plan['current_balance']} / Withdrawal date ${plan['target_date']}'
+                            : 'Balance MWK ${plan['current_balance']} / Target MWK ${plan['target_amount']}',
                       ),
                     ),
                   ),
