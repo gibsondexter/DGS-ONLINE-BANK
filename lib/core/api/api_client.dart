@@ -10,7 +10,7 @@ class ApiClient {
   static const String _tokenStorageKey = 'render_api_access_token';
 
   // Allow Render enough time to wake up and respond.
-  static const Duration _requestTimeout = Duration(seconds: 60);
+  static const Duration _requestTimeout = Duration(seconds: 120);
 
   final FlutterSecureStorage _secureStorage;
 

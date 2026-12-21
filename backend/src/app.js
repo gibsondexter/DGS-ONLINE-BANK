@@ -142,6 +142,11 @@ async function sendLoginCodeEmail(email, code) {
     port,
     secure: process.env.SMTP_SECURE === 'true',
     auth: { user: SMTP_USER, pass: SMTP_PASS },
+    // Fail promptly if the email provider is unreachable instead of leaving
+    // the sign-in request pending until the Flutter client times out.
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
   });
   await transporter.sendMail({
     from: SMTP_FROM,
