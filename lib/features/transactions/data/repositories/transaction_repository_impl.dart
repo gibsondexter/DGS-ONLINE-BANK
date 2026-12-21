@@ -62,6 +62,18 @@ class TransactionRepositoryImpl implements TransactionRepository {
   }
 
   @override
+  Future<TransactionEntity> getTransactionByReference(String reference) async {
+    final response = await _apiClient.get(
+      '/transactions/by-reference/${Uri.encodeComponent(reference)}',
+    );
+    final rawData = response['data'];
+    if (rawData is! Map) {
+      throw const FormatException('The API returned an invalid transaction.');
+    }
+    return TransactionModel.fromJson(Map<String, dynamic>.from(rawData));
+  }
+
+  @override
   Future<TransactionEntity> requestWithdrawal({
     required String planId,
     required String destinationType,

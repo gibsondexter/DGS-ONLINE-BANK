@@ -55,4 +55,33 @@ class TransactionProvider extends ChangeNotifier {
     ];
     notifyListeners();
   }
+
+  Future<TransactionEntity> verifyDepositByReference(String reference) async {
+    final transaction = await _repository.getTransactionByReference(reference);
+    _transactions = [
+      transaction,
+      ..._transactions.where((item) => item.id != transaction.id),
+    ];
+    notifyListeners();
+    return transaction;
+  }
+
+  Future<void> refreshPendingDeposits() async {
+    final pendingDeposits = _transactions
+        .where(
+          (transaction) =>
+              transaction.transactionType == 'deposit' &&
+              transaction.status == 'pending',
+        )
+        .toList(growable: false);
+    for (final transaction in pendingDeposits) {
+      try {
+        await _repository.getTransaction(transaction.id);
+      } catch (_) {
+        // Keep the last known pending state when PayChangu is temporarily
+        // unavailable. A later refresh can retry verification.
+      }
+    }
+    await loadTransactions();
+  }
 }

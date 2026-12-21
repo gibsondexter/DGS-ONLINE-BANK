@@ -10,6 +10,8 @@ abstract class TransactionRepository {
 
   Future<TransactionEntity> getTransaction(String id);
 
+  Future<TransactionEntity> getTransactionByReference(String reference);
+
   Future<TransactionEntity> requestWithdrawal({
     required String planId,
     required String destinationType,

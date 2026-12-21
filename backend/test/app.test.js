@@ -612,6 +612,20 @@ test('authenticates users and protects their savings plans', async () => {
   assert.equal(deposit.status, 'pending');
   assert.match(deposit.checkout_url, /^https:\/\/test-checkout\.paychangu\.com\//);
 
+  const returnPageResponse = await request(
+    `/api/paychangu/return?tx_ref=${encodeURIComponent(deposit.reference)}&status=failed`,
+  );
+  assert.equal(returnPageResponse.status, 200);
+  assert.match(await returnPageResponse.text(), /dgs-online-bank:\/\/payment-return/);
+
+  const returnedTransactionResponse = await request(
+    `/api/transactions/by-reference/${deposit.reference}`,
+    { headers: { authorization: `Bearer ${token}` } },
+  );
+  assert.equal(returnedTransactionResponse.status, 200);
+  assert.equal((await returnedTransactionResponse.json()).data.status, 'success');
+  assert.equal(plans[0].current_balance, 2500);
+
   const transactionResponse = await request(
     `/api/transactions/${deposit.id}`,
     { headers: { authorization: `Bearer ${token}` } },

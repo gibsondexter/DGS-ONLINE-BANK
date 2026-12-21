@@ -98,6 +98,11 @@ const paymentWebhookSchema = z.object({
   tx_ref: z.string().min(1).max(128),
 });
 
+const paymentReturnSchema = z.object({
+  tx_ref: z.string().uuid(),
+  status: z.string().max(32).optional(),
+});
+
 const adminDateQuerySchema = z.object({
   date: z.string().date(),
 });
@@ -380,6 +385,35 @@ function isValidWebhookSignature(rawBody, signature, secret) {
   return provided.length === expected.length && timingSafeEqual(expected, provided);
 }
 
+function renderPayChanguReturn(req, res) {
+  const params = req.method === 'POST' ? req.body : req.query;
+  const parsed = paymentReturnSchema.safeParse({
+    tx_ref: params?.tx_ref,
+    status: params?.status,
+  });
+  if (!parsed.success) {
+    return res.status(400).type('text/plain').send('Invalid PayChangu return details.');
+  }
+
+  const status = ['success', 'failed', 'pending'].includes(parsed.data.status)
+    ? parsed.data.status
+    : 'pending';
+  const appLink = new URL('dgs-online-bank://payment-return');
+  appLink.searchParams.set('tx_ref', parsed.data.tx_ref);
+  appLink.searchParams.set('status', status);
+  const escapedLink = appLink.toString().replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+
+  res.set('Cache-Control', 'no-store');
+  return res.status(200).type('html').send(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Return to DGS Online Bank</title></head><body>
+<main><h1>Payment update received</h1>
+<p>Return to DGS Online Bank to check the verified payment status. This page does not confirm or credit a deposit.</p>
+<p><a href="${escapedLink}">Return to DGS Online Bank</a></p>
+<p>You can close this page and return to the app if the link does not open it.</p></main>
+</body></html>`);
+}
+
 function createApp(
   pool,
   {
@@ -472,6 +506,14 @@ function createApp(
     },
   );
   app.use(express.json({ limit: '32kb' }));
+  app.use(express.urlencoded({ extended: false, limit: '32kb' }));
+
+  app.route('/api/paychangu/callback')
+    .get(renderPayChanguReturn)
+    .post(renderPayChanguReturn);
+  app.route('/api/paychangu/return')
+    .get(renderPayChanguReturn)
+    .post(renderPayChanguReturn);
 
   app.get('/health', async (_req, res, next) => {
     try {
@@ -1318,6 +1360,46 @@ function createApp(
         [req.userId],
       );
       return res.json({ data: result.rows.map(toTransactionJson) });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  transactionsRouter.get('/by-reference/:txRef', async (req, res, next) => {
+    const parsedReference = z.string().uuid().safeParse(req.params.txRef);
+    if (!parsedReference.success) {
+      return res.status(400).json({ error: 'Invalid transaction reference.' });
+    }
+
+    try {
+      const result = await pool.query(
+        `SELECT id, tx_ref, amount, currency, status, transaction_type,
+                plan_id, destination_type, destination_details,
+                created_at, updated_at
+         FROM payment_transactions
+         WHERE tx_ref = $1 AND user_id = $2`,
+        [parsedReference.data, req.userId],
+      );
+      const transaction = result.rows[0];
+      if (!transaction) {
+        return res.status(404).json({ error: 'Transaction not found.' });
+      }
+      if (
+        transaction.status === 'pending' &&
+        transaction.transaction_type === 'deposit'
+      ) {
+        await verifyAndUpdatePayment(pool, verifyPayment, transaction);
+        const refreshed = await pool.query(
+          `SELECT id, tx_ref, amount, currency, status, transaction_type,
+                  plan_id, destination_type, destination_details,
+                  created_at, updated_at
+           FROM payment_transactions
+           WHERE id = $1 AND user_id = $2`,
+          [transaction.id, req.userId],
+        );
+        return res.json({ data: toTransactionJson(refreshed.rows[0]) });
+      }
+      return res.json({ data: toTransactionJson(transaction) });
     } catch (error) {
       return next(error);
     }

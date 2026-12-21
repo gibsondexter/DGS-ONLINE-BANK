@@ -62,3 +62,20 @@ flutter run -d chrome --web-hostname localhost --web-port 7357 `
 Google ID tokens are verified by the API before a user record or session is
 created. The API base URL automatically adds `/api` and converts the Android
 emulator host `10.0.2.2` to `localhost` when running in Chrome.
+
+## PayChangu return and webhook configuration
+
+Set the Render variables to:
+
+```text
+PAYCHANGU_CALLBACK_URL=https://dgs-online-bank.onrender.com/api/paychangu/callback
+PAYCHANGU_RETURN_URL=https://dgs-online-bank.onrender.com/api/paychangu/return
+```
+
+In PayChangu **Settings → API & Webhooks**, set the webhook URL to
+`https://dgs-online-bank.onrender.com/api/paychangu/webhook`. Set
+`PAYCHANGU_WEBHOOK_SECRET` in Render to the separate webhook/web secret shown
+in that PayChangu settings area; do not copy `PAYCHANGU_SECRET_KEY` into it.
+The callback and return pages only pass the transaction reference back to the
+app. The app calls the authenticated transaction endpoint, which verifies the
+payment with PayChangu before the API updates the savings balance.

@@ -329,7 +329,14 @@ class _TestTransactionRepository implements TransactionRepository {
       throw UnimplementedError();
 
   @override
-  Future<DepositSession> initiateDeposit(int amount) async => DepositSession(
+  Future<TransactionEntity> getTransactionByReference(String reference) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<DepositSession> initiateDeposit({
+    required int amount,
+    required String planId,
+  }) async => DepositSession(
     transaction: TransactionEntity(
       id: 'transaction',
       reference: 'reference',
@@ -340,4 +347,11 @@ class _TestTransactionRepository implements TransactionRepository {
     ),
     checkoutUrl: 'https://example.com/checkout',
   );
+
+  @override
+  Future<TransactionEntity> requestWithdrawal({
+    required String planId,
+    required String destinationType,
+    required String destinationDetails,
+  }) async => throw UnimplementedError();
 }

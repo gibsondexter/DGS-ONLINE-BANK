@@ -19,6 +19,7 @@ dependencies:
   flutter_secure_storage: ^9.2.4
   http: ^1.2.1
   url_launcher: ^6.3.3
+  app_links: ^7.0.0
   google_sign_in: ^7.2.0
   google_sign_in_web: ^1.1.3
 

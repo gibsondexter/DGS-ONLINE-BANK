@@ -13,6 +13,7 @@ import 'features/dashboard/presentation/pages/dashboard_page.dart';
 import 'features/savings/data/repositories/savings_repository_impl.dart';
 import 'features/savings/presentation/providers/savings_provider.dart';
 import 'features/transactions/data/repositories/transaction_repository_impl.dart';
+import 'features/transactions/presentation/widgets/payment_return_listener.dart';
 import 'features/transactions/presentation/providers/transaction_provider.dart';
 
 Future<void> main() async {
@@ -55,7 +56,7 @@ class DGSBankApp extends StatelessWidget {
       title: 'DGS Online Bank',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
-      home: const AuthWrapper(),
+      home: const PaymentReturnListener(child: AuthWrapper()),
     );
   }
 }

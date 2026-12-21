@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -20,16 +22,34 @@ class DashboardPage extends StatefulWidget {
   State<DashboardPage> createState() => _DashboardPageState();
 }
 
-class _DashboardPageState extends State<DashboardPage> {
+class _DashboardPageState extends State<DashboardPage>
+    with WidgetsBindingObserver {
   bool _hasLoadedPlans = false;
   bool _hasLoadedTransactions = false;
   bool _isStartingDeposit = false;
+  bool _isRefreshingPendingPayments = false;
+  Timer? _pendingPaymentTimer;
   _DashboardSection _selectedSection = _DashboardSection.home;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadSavingsPlans());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pendingPaymentTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _hasLoadedTransactions) {
+      unawaited(_refreshPendingPayments(showStatusChanges: true));
+    }
   }
 
   Future<void> _loadSavingsPlans() async {
@@ -52,6 +72,76 @@ class _DashboardPageState extends State<DashboardPage> {
     if (_hasLoadedTransactions) return;
     _hasLoadedTransactions = true;
     await context.read<TransactionProvider>().loadTransactions();
+    await _refreshPendingPayments(showStatusChanges: false);
+  }
+
+  Future<void> _refreshPendingPayments({
+    required bool showStatusChanges,
+  }) async {
+    if (!mounted || _isRefreshingPendingPayments) return;
+    _isRefreshingPendingPayments = true;
+    final transactionProvider = context.read<TransactionProvider>();
+    final savingsProvider = context.read<SavingsProvider>();
+    final userId = context.read<AuthProvider>().user?.id;
+    final pendingBefore = {
+      for (final transaction in transactionProvider.transactions)
+        if (transaction.transactionType == 'deposit' &&
+            transaction.status == 'pending')
+          transaction.id: transaction,
+    };
+    try {
+      await transactionProvider.refreshPendingDeposits();
+      if (userId != null) {
+        await savingsProvider.fetchPlans(userId);
+      }
+
+      if (!mounted) return;
+      if (showStatusChanges) {
+        for (final previous in pendingBefore.values) {
+          TransactionEntity? updated;
+          for (final item in transactionProvider.transactions) {
+            if (item.id == previous.id) {
+              updated = item;
+              break;
+            }
+          }
+          if (updated == null || updated.status == 'pending') continue;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                updated.status == 'success'
+                    ? 'Deposit confirmed and added to your savings balance.'
+                    : 'The payment failed or was cancelled. No deposit was added.',
+              ),
+            ),
+          );
+        }
+      }
+    } finally {
+      _isRefreshingPendingPayments = false;
+      _syncPendingPaymentPolling();
+    }
+  }
+
+  void _syncPendingPaymentPolling() {
+    if (!mounted) return;
+    final hasPendingDeposit = context
+        .read<TransactionProvider>()
+        .transactions
+        .any(
+          (transaction) =>
+              transaction.transactionType == 'deposit' &&
+              transaction.status == 'pending',
+        );
+    if (hasPendingDeposit && _pendingPaymentTimer == null) {
+      _pendingPaymentTimer = Timer.periodic(
+        const Duration(seconds: 15),
+        (_) => unawaited(_refreshPendingPayments(showStatusChanges: true)),
+      );
+    } else if (!hasPendingDeposit) {
+      _pendingPaymentTimer?.cancel();
+      _pendingPaymentTimer = null;
+    }
   }
 
   Future<void> _openCreatePlan() async {
@@ -747,6 +837,7 @@ class _DashboardPageState extends State<DashboardPage> {
         ),
       );
       await transactionProvider.loadTransactions();
+      _syncPendingPaymentPolling();
     } catch (error) {
       if (mounted) {
         messenger.showSnackBar(SnackBar(content: Text(error.toString())));
