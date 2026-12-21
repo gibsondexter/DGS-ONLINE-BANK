@@ -72,7 +72,10 @@ class AuthProvider extends ChangeNotifier {
     _isLoading = true;
     notifyListeners();
     try {
-      await _authRepository.requestEmailOtp(email: email, password: password);
+      _user = await _authRepository.signInWithEmail(
+        email: email,
+        password: password,
+      );
       _isLoading = false;
       notifyListeners();
       return null;
@@ -94,24 +97,6 @@ class AuthProvider extends ChangeNotifier {
     } finally {
       _isLoading = false;
       notifyListeners();
-    }
-  }
-
-  Future<String?> verifyEmailOtp({
-    required String email,
-    required String code,
-  }) async {
-    _isLoading = true;
-    notifyListeners();
-    try {
-      _user = await _authRepository.verifyEmailOtp(email: email, code: code);
-      _isLoading = false;
-      notifyListeners();
-      return null;
-    } catch (e) {
-      _isLoading = false;
-      notifyListeners();
-      return e.toString();
     }
   }
 

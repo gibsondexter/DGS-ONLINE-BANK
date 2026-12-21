@@ -24,14 +24,15 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
-  Future<void> requestEmailOtp({
+  Future<UserEntity?> signInWithEmail({
     required String email,
     required String password,
   }) async {
-    await _apiClient.post('/auth/login', {
+    final response = await _apiClient.post('/auth/login', {
       'email': email,
       'password': password,
     });
+    return _saveSession(response);
   }
 
   @override
@@ -58,18 +59,6 @@ class AuthRepositoryImpl implements AuthRepository {
       'code': code,
       'new_password': newPassword,
     });
-  }
-
-  @override
-  Future<UserEntity?> verifyEmailOtp({
-    required String email,
-    required String code,
-  }) async {
-    final response = await _apiClient.post('/auth/verify-otp', {
-      'email': email,
-      'code': code,
-    });
-    return _saveSession(response);
   }
 
   @override

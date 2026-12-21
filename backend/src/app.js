@@ -128,34 +128,6 @@ function isAdminUser(user) {
   return user?.role === 'admin' || isAdminEmail(user?.email);
 }
 
-async function sendLoginCodeEmail(email, code) {
-  const { SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_FROM } = process.env;
-  if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS || !SMTP_FROM) {
-    const error = new Error('Email verification is not configured on the server.');
-    error.statusCode = 503;
-    throw error;
-  }
-
-  const port = Number(process.env.SMTP_PORT || 587);
-  const transporter = nodemailer.createTransport({
-    host: SMTP_HOST,
-    port,
-    secure: process.env.SMTP_SECURE === 'true',
-    auth: { user: SMTP_USER, pass: SMTP_PASS },
-    // Fail promptly if the email provider is unreachable instead of leaving
-    // the sign-in request pending until the Flutter client times out.
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
-    socketTimeout: 15000,
-  });
-  await transporter.sendMail({
-    from: SMTP_FROM,
-    to: email,
-    subject: 'Your DGS Online Bank sign-in code',
-    text: `Your sign-in code is ${code}. It expires in 10 minutes. If you did not request this code, you can ignore this email.`,
-  });
-}
-
 async function sendPasswordResetCodeEmail(email, code) {
   const { SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_FROM } = process.env;
   if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS || !SMTP_FROM) {
@@ -393,7 +365,6 @@ function isValidWebhookSignature(rawBody, signature, secret) {
 function createApp(
   pool,
   {
-    sendLoginCode = sendLoginCodeEmail,
     sendPasswordResetCode = sendPasswordResetCodeEmail,
     verifyGoogleToken = verifyGoogleIdentityToken,
     initiatePayment = initiatePayChanguPayment,
@@ -600,25 +571,8 @@ function createApp(
         return res.status(401).json({ error: 'Invalid email or password.' });
       }
 
-      const code = String(randomInt(0, 1000000)).padStart(6, '0');
-      await pool.query(
-        `INSERT INTO email_login_otps (user_id, code_hash, expires_at, attempts)
-         VALUES ($1, $2, NOW() + INTERVAL '10 minutes', 0)
-         ON CONFLICT (user_id) DO UPDATE
-         SET code_hash = EXCLUDED.code_hash,
-             expires_at = EXCLUDED.expires_at,
-             attempts = 0`,
-        [row.id, hashOtp(code)],
-      );
-      try {
-        await sendLoginCode(row.email, code);
-      } catch (error) {
-        await pool.query('DELETE FROM email_login_otps WHERE user_id = $1', [row.id]);
-        throw error;
-      }
-      return res.json({
-        message: 'A sign-in code has been sent to your email address.',
-      });
+      const user = toUserJson(row);
+      return res.json({ user, token: createToken(user.id) });
     } catch (error) {
       return next(error);
     }

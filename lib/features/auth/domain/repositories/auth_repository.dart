@@ -8,7 +8,7 @@ abstract class AuthRepository {
     required String phoneNumber,
   });
 
-  Future<void> requestEmailOtp({
+  Future<UserEntity?> signInWithEmail({
     required String email,
     required String password,
   });
@@ -21,11 +21,6 @@ abstract class AuthRepository {
     required String email,
     required String code,
     required String newPassword,
-  });
-
-  Future<UserEntity?> verifyEmailOtp({
-    required String email,
-    required String code,
   });
 
   Future<void> signOut();

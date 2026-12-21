@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import 'forgot_password_page.dart';
-import 'verify_email_page.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -98,22 +97,17 @@ class _LoginPageState extends State<LoginPage> {
                 ElevatedButton(
                   onPressed: () async {
                     if (_formKey.currentState?.validate() == true) {
-                      final email = _emailController.text.trim();
                       final navigator = Navigator.of(context);
                       final messenger = ScaffoldMessenger.of(context);
                       final error = await authProvider.signIn(
-                        email: email,
+                        email: _emailController.text.trim(),
                         password: _passwordController.text.trim(),
                       );
                       if (!mounted) return;
                       if (error != null) {
                         messenger.showSnackBar(SnackBar(content: Text(error)));
                       } else {
-                        navigator.push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => VerifyEmailPage(email: email),
-                          ),
-                        );
+                        navigator.popUntil((route) => route.isFirst);
                       }
                     }
                   },
@@ -121,7 +115,7 @@ class _LoginPageState extends State<LoginPage> {
                 ),
               const SizedBox(height: 16),
               const Text(
-                'We will email you a one-time code to verify your sign-in.',
+                'Sign in securely with your email and password.',
                 textAlign: TextAlign.center,
               ),
             ],

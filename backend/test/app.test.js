@@ -13,7 +13,6 @@ const emailOtps = new Map();
 const passwordResetOtps = new Map();
 const paymentTransactions = [];
 const adminAuditLogs = [];
-let emailedCode;
 let passwordResetCode;
 const pool = {
   async query(sql, values = []) {
@@ -317,9 +316,6 @@ const pool = {
 };
 
 const server = createApp(pool, {
-  sendLoginCode: async (_email, code) => {
-    emailedCode = code;
-  },
   sendPasswordResetCode: async (_email, code) => {
     passwordResetCode = code;
   },
@@ -461,30 +457,18 @@ test('authenticates users and protects their savings plans', async () => {
     }),
   });
   assert.equal(loginResponse.status, 200);
-  assert.equal(typeof emailedCode, 'string');
-  assert.equal((await loginResponse.json()).message.includes('sent'), true);
+  const loggedIn = await loginResponse.json();
+  const { token } = loggedIn;
+  assert.equal(typeof token, 'string');
+  assert.equal(loggedIn.user.role, 'customer');
 
   const unverifiedResponse = await request('/api/savings/plans/user-1');
   assert.equal(unverifiedResponse.status, 401);
 
-  const wrongCode = emailedCode === '000000' ? '000001' : '000000';
-  const invalidVerifyResponse = await request('/api/auth/verify-otp', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email: 'person@example.com', code: wrongCode }),
+  const authenticatedPlansResponse = await request('/api/savings/plans/user-1', {
+    headers: { authorization: `Bearer ${token}` },
   });
-  assert.equal(invalidVerifyResponse.status, 401);
-
-  const verifyResponse = await request('/api/auth/verify-otp', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email: 'person@example.com', code: emailedCode }),
-  });
-  assert.equal(verifyResponse.status, 200);
-  const verified = await verifyResponse.json();
-  const { token } = verified;
-  assert.equal(typeof token, 'string');
-  assert.equal(verified.user.role, 'customer');
+  assert.equal(authenticatedPlansResponse.status, 200);
 
   const originalAdminEmails = process.env.ADMIN_EMAILS;
   try {

@@ -166,7 +166,7 @@ class _RegisterPageState extends State<RegisterPage> {
                         messenger.showSnackBar(
                           const SnackBar(
                             content: Text(
-                              'Account created. Sign in to verify your email.',
+                              'Account created. Sign in with your email and password.',
                             ),
                           ),
                         );

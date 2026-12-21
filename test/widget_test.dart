@@ -248,10 +248,10 @@ class _TestAuthRepository implements AuthRepository {
   Future<UserEntity?> getCurrentUser() async => currentUser;
 
   @override
-  Future<void> requestEmailOtp({
+  Future<UserEntity?> signInWithEmail({
     required String email,
     required String password,
-  }) async {}
+  }) async => null;
 
   @override
   Future<void> requestPasswordReset(String email) async {}
@@ -273,12 +273,6 @@ class _TestAuthRepository implements AuthRepository {
     required String fullName,
     required String phoneNumber,
   }) async {}
-
-  @override
-  Future<UserEntity?> verifyEmailOtp({
-    required String email,
-    required String code,
-  }) async => null;
 
   @override
   Future<void> signOut() async {}
