@@ -27,6 +27,9 @@ async function start() {
       'ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS payout_provider_id TEXT',
     );
     await pool.query(
+      'ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS return_origin TEXT',
+    );
+    await pool.query(
       'ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_picture_url TEXT',
     );
     await pool.query(

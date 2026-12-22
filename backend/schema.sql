@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS payment_transactions (
   destination_details TEXT,
   destination_name TEXT,
   payout_provider_id TEXT,
+  return_origin TEXT,
   tx_ref TEXT NOT NULL UNIQUE,
   provider_reference TEXT UNIQUE,
   amount NUMERIC(14, 2) NOT NULL CHECK (amount > 0),
@@ -96,6 +97,8 @@ ALTER TABLE payment_transactions
   ADD COLUMN IF NOT EXISTS destination_name TEXT;
 ALTER TABLE payment_transactions
   ADD COLUMN IF NOT EXISTS payout_provider_id TEXT;
+ALTER TABLE payment_transactions
+  ADD COLUMN IF NOT EXISTS return_origin TEXT;
 
 CREATE INDEX IF NOT EXISTS payment_transactions_user_created_idx
   ON payment_transactions (user_id, created_at DESC);
