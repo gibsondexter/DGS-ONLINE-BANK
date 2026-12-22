@@ -20,7 +20,15 @@ async function start() {
   try {
     await pool.query('SELECT 1');
 
+    // The payment return handler and deposit route both read/write this field.
+    // Add it idempotently so existing Render databases pick up the return-flow
+    // schema change during deploy instead of failing every new deposit.
+    await pool.query(
+      'ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS return_origin TEXT',
+    );
+
     console.log('Database connection established successfully.');
+    console.log('Payment return schema is ready.');
 
     notifyReadyPlans(pool).catch((error) => {
       console.error('Savings-plan readiness notifications failed:', error);
