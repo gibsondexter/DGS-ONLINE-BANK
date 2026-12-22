@@ -28,4 +28,6 @@ abstract class AuthRepository {
   Future<UserEntity?> getCurrentUser();
 
   Future<void> updatePhoneNumber(String phoneNumber);
+
+  Future<UserEntity> updateProfilePicture(String? profilePictureUrl);
 }

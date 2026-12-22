@@ -5,7 +5,6 @@ class AdminOverview {
     required this.accountCount,
     required this.newAccounts7d,
     required this.savingsPlanCount,
-    required this.pendingTransactions,
     required this.completedTransactions,
     required this.completedVolume,
   });
@@ -13,7 +12,6 @@ class AdminOverview {
   final int accountCount;
   final int newAccounts7d;
   final int savingsPlanCount;
-  final int pendingTransactions;
   final int completedTransactions;
   final double completedVolume;
 
@@ -22,7 +20,6 @@ class AdminOverview {
       accountCount: (json['account_count'] as num).toInt(),
       newAccounts7d: (json['new_accounts_7d'] as num).toInt(),
       savingsPlanCount: (json['savings_plan_count'] as num).toInt(),
-      pendingTransactions: (json['pending_transactions'] as num).toInt(),
       completedTransactions: (json['completed_transactions'] as num).toInt(),
       completedVolume: (json['completed_volume'] as num).toDouble(),
     );
@@ -72,6 +69,7 @@ class AdminTransaction {
     required this.customerEmail,
     required this.customerName,
     required this.transactionType,
+    this.destinationName,
   });
 
   final String id;
@@ -83,6 +81,7 @@ class AdminTransaction {
   final String customerEmail;
   final String customerName;
   final String transactionType;
+  final String? destinationName;
 
   factory AdminTransaction.fromJson(Map<String, dynamic> json) {
     return AdminTransaction(
@@ -95,8 +94,52 @@ class AdminTransaction {
       customerEmail: json['customer_email'] as String,
       customerName: json['customer_name'] as String,
       transactionType: json['transaction_type'] as String? ?? 'deposit',
+      destinationName: json['destination_name'] as String?,
     );
   }
+}
+
+class AdminWithdrawalOverview {
+  const AdminWithdrawalOverview({required this.duePlans});
+
+  final List<AdminDuePlan> duePlans;
+
+  factory AdminWithdrawalOverview.fromJson(Map<String, dynamic> json) =>
+      AdminWithdrawalOverview(
+        duePlans: (json['due_plans'] as List)
+            .map((item) => AdminDuePlan.fromJson(
+                Map<String, dynamic>.from(item as Map)))
+            .toList(),
+      );
+}
+
+class AdminDuePlan {
+  const AdminDuePlan({
+    required this.planName,
+    required this.customerName,
+    required this.customerEmail,
+    required this.currentBalance,
+    required this.targetDate,
+    required this.isAmountReady,
+  });
+
+  final String planName;
+  final String customerName;
+  final String customerEmail;
+  final double currentBalance;
+  final DateTime? targetDate;
+  final bool isAmountReady;
+
+  factory AdminDuePlan.fromJson(Map<String, dynamic> json) => AdminDuePlan(
+        planName: json['plan_name'] as String,
+        customerName: json['customer_name'] as String? ?? '',
+        customerEmail: json['customer_email'] as String,
+        currentBalance: (json['current_balance'] as num).toDouble(),
+        targetDate: json['target_date'] == null
+            ? null
+            : DateTime.parse(json['target_date'] as String),
+        isAmountReady: json['type'] == 'amountReached',
+      );
 }
 
 class AdminAuditEvent {
@@ -151,12 +194,7 @@ class AdminAccount {
 class AdminDailyReport {
   const AdminDailyReport({
     required this.date,
-    required this.transactionCount,
     required this.successfulCount,
-    required this.pendingCount,
-    required this.failedCount,
-    required this.recordedDepositTotal,
-    required this.recordedWithdrawalTotal,
     required this.successfulDepositTotal,
     required this.successfulWithdrawalTotal,
     required this.successfulNetTotal,
@@ -164,12 +202,7 @@ class AdminDailyReport {
   });
 
   final String date;
-  final int transactionCount;
   final int successfulCount;
-  final int pendingCount;
-  final int failedCount;
-  final double recordedDepositTotal;
-  final double recordedWithdrawalTotal;
   final double successfulDepositTotal;
   final double successfulWithdrawalTotal;
   final double successfulNetTotal;
@@ -178,13 +211,7 @@ class AdminDailyReport {
   factory AdminDailyReport.fromJson(Map<String, dynamic> json) {
     return AdminDailyReport(
       date: json['date'] as String,
-      transactionCount: (json['transaction_count'] as num).toInt(),
       successfulCount: (json['successful_count'] as num).toInt(),
-      pendingCount: (json['pending_count'] as num).toInt(),
-      failedCount: (json['failed_count'] as num).toInt(),
-      recordedDepositTotal: (json['recorded_deposit_total'] as num).toDouble(),
-      recordedWithdrawalTotal: (json['recorded_withdrawal_total'] as num)
-          .toDouble(),
       successfulDepositTotal: (json['successful_deposit_total'] as num)
           .toDouble(),
       successfulWithdrawalTotal: (json['successful_withdrawal_total'] as num)
@@ -264,6 +291,15 @@ class AdminRepository {
   Future<List<AdminTransaction>> getTransactions() async {
     final response = await _apiClient.get('/admin/transactions?limit=100');
     return _parseList(response, AdminTransaction.fromJson);
+  }
+
+  Future<AdminWithdrawalOverview> getWithdrawals() async {
+    final response = await _apiClient.get('/admin/withdrawals');
+    final data = response['data'];
+    if (data is! Map) {
+      throw const FormatException('The API returned invalid withdrawal data.');
+    }
+    return AdminWithdrawalOverview.fromJson(Map<String, dynamic>.from(data));
   }
 
   Future<List<AdminAuditEvent>> getAuditEvents() async {

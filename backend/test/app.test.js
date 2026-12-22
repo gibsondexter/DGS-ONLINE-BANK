@@ -148,7 +148,6 @@ const pool = {
         amount: sql.includes("'withdrawal'") ? values[5] : values[3],
         currency: 'MWK',
         status: 'pending',
-        return_origin: sql.includes("'withdrawal'") ? null : values[4] ?? null,
         provider_reference: null,
         created_at: new Date(),
         updated_at: new Date(),
@@ -333,10 +332,11 @@ const server = createApp(pool, {
       name: 'Google Person',
     };
   },
-  initiatePayment: async ({ amount, txRef, email, fullName }) => {
+  initiatePayment: async ({ amount, txRef, email, fullName, returnOrigin }) => {
     assert.equal(amount, 2500);
     assert.equal(email, 'person@example.com');
     assert.equal(fullName, 'Test Person');
+    assert.equal(returnOrigin, 'http://localhost:7357');
     return `https://test-checkout.paychangu.com/${txRef}`;
   },
   verifyPayment: async (txRef) => ({
@@ -615,7 +615,7 @@ test('authenticates users and protects their savings plans', async () => {
   assert.match(deposit.checkout_url, /^https:\/\/test-checkout\.paychangu\.com\//);
 
   const returnPageResponse = await request(
-    `/api/paychangu/return?tx_ref=${encodeURIComponent(deposit.reference)}&status=failed`,
+    `/api/paychangu/return?tx_ref=${encodeURIComponent(deposit.reference)}&status=failed&dgs_origin=${encodeURIComponent('http://localhost:7357')}`,
     { redirect: 'manual' },
   );
   assert.equal(returnPageResponse.status, 303);

@@ -37,15 +37,24 @@ class TransactionProvider extends ChangeNotifier {
 
   Future<TransactionEntity> requestWithdrawal({
     required String planId,
+    required int amount,
     required String destinationType,
     required String destinationDetails,
+    required String? destinationName,
+    required String payoutProviderId,
   }) {
     return _repository.requestWithdrawal(
       planId: planId,
+      amount: amount,
       destinationType: destinationType,
       destinationDetails: destinationDetails,
+      destinationName: destinationName,
+      payoutProviderId: payoutProviderId,
     );
   }
+
+  Future<Map<String, List<Map<String, String>>>> getPayoutOptions() =>
+      _repository.getPayoutOptions();
 
   Future<void> refreshTransaction(String id) async {
     final transaction = await _repository.getTransaction(id);
@@ -66,15 +75,13 @@ class TransactionProvider extends ChangeNotifier {
     return transaction;
   }
 
-  Future<void> refreshPendingDeposits() async {
-    final pendingDeposits = _transactions
+  Future<void> refreshPendingTransactions() async {
+    final pendingTransactions = _transactions
         .where(
-          (transaction) =>
-              transaction.transactionType == 'deposit' &&
-              transaction.status == 'pending',
+          (transaction) => transaction.status == 'pending',
         )
         .toList(growable: false);
-    for (final transaction in pendingDeposits) {
+    for (final transaction in pendingTransactions) {
       try {
         await _repository.getTransaction(transaction.id);
       } catch (_) {

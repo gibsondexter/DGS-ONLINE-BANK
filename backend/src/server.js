@@ -1,7 +1,7 @@
 
 require('dotenv').config();
 
-const { createApp, notifyReadyPlans } = require('./app');
+const { createApp } = require('./app');
 const { createPool } = require('./db');
 const { assertJwtSecret } = require('./auth');
 
@@ -13,32 +13,33 @@ const pool = createPool();
 const app = createApp(pool);
 
 let server;
-let notificationTimer;
 let shuttingDown = false;
 
 async function start() {
   try {
     await pool.query('SELECT 1');
 
-    // The payment return handler and deposit route both read/write this field.
-    // Add it idempotently so existing Render databases pick up the return-flow
-    // schema change during deploy instead of failing every new deposit.
+    // Add payout details for existing Render databases before serving requests.
     await pool.query(
-      'ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS return_origin TEXT',
+      'ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS destination_name TEXT',
+    );
+    await pool.query(
+      'ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS payout_provider_id TEXT',
+    );
+    await pool.query(
+      'ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_picture_url TEXT',
+    );
+    await pool.query(
+      `DROP INDEX IF EXISTS payment_transactions_one_active_withdrawal_per_plan_unique`,
+    );
+    await pool.query(
+      `CREATE UNIQUE INDEX IF NOT EXISTS payment_transactions_one_pending_withdrawal_per_plan_unique
+       ON payment_transactions (plan_id)
+       WHERE transaction_type = 'withdrawal' AND status = 'pending'`,
     );
 
     console.log('Database connection established successfully.');
-    console.log('Payment return schema is ready.');
-
-    notifyReadyPlans(pool).catch((error) => {
-      console.error('Savings-plan readiness notifications failed:', error);
-    });
-
-    notificationTimer = setInterval(() => {
-      notifyReadyPlans(pool).catch((error) => {
-        console.error('Savings-plan readiness notifications failed:', error);
-      });
-    }, 60 * 1000);
+    console.log('Payment and payout schema is ready.');
 
     server = app.listen(port, '0.0.0.0', () => {
       console.log(
@@ -66,10 +67,6 @@ async function shutdown(signal) {
   shuttingDown = true;
 
   console.log(signal + ' received. Shutting down gracefully...');
-
-  if (notificationTimer) {
-    clearInterval(notificationTimer);
-  }
 
   if (server) {
     server.close(async () => {

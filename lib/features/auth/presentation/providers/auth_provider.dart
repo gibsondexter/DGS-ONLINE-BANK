@@ -141,4 +141,14 @@ class AuthProvider extends ChangeNotifier {
     _user = null;
     notifyListeners();
   }
+
+  Future<String?> updateProfilePicture(String? profilePictureUrl) async {
+    try {
+      _user = await _authRepository.updateProfilePicture(profilePictureUrl);
+      notifyListeners();
+      return null;
+    } catch (error) {
+      return error.toString();
+    }
+  }
 }

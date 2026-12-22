@@ -6,7 +6,7 @@ import '../../data/admin_repository.dart';
 import '../../data/statement_download.dart';
 import 'package:provider/provider.dart';
 
-enum _AdminSection { overview, customers, transactions, audit, administrators }
+enum _AdminSection { overview, customers, transactions, withdrawals, audit, administrators }
 
 class AdminDashboardPage extends StatefulWidget {
   const AdminDashboardPage({super.key});
@@ -25,6 +25,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   List<AdminAuditEvent> _auditEvents = const [];
   List<AdminAccount> _admins = const [];
   AdminDailyReport? _dailyReport;
+  AdminWithdrawalOverview? _withdrawalOverview;
   DateTime _reportDate = DateTime.now();
   bool _isLoading = true;
   String? _error;
@@ -53,12 +54,14 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       );
       final auditEvents = await _repository.getAuditEvents();
       final admins = await _repository.getAdmins();
+      final withdrawals = await _repository.getWithdrawals();
       if (!mounted) return;
       setState(() {
         _overview = overview;
         _customers = customers;
         _auditEvents = auditEvents;
         _admins = admins;
+        _withdrawalOverview = withdrawals;
       });
     } catch (error) {
       if (!mounted) return;
@@ -98,7 +101,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   String get _title => switch (_section) {
     _AdminSection.overview => 'Admin overview',
     _AdminSection.customers => 'Customers',
-    _AdminSection.transactions => 'Transactions',
+    _AdminSection.transactions => 'Successful transactions',
+    _AdminSection.withdrawals => 'Withdrawal schedule',
     _AdminSection.audit => 'Audit activity',
     _AdminSection.administrators => 'Administrators',
   };
@@ -107,6 +111,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     _AdminSection.overview => _buildOverview(),
     _AdminSection.customers => _buildCustomers(),
     _AdminSection.transactions => _buildTransactions(),
+    _AdminSection.withdrawals => _buildWithdrawals(),
     _AdminSection.audit => _buildAuditEvents(),
     _AdminSection.administrators => _buildAdministrators(),
   };
@@ -148,11 +153,6 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Operations at a glance',
-                style: TextStyle(color: AppTheme.textGrey),
-              ),
-              const SizedBox(height: 16),
               GridView.count(
                 crossAxisCount: columns,
                 shrinkWrap: true,
@@ -177,26 +177,16 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                     Icons.savings_outlined,
                   ),
                   _metricCard(
-                    'Pending transactions',
-                    '${overview.pendingTransactions}',
-                    Icons.pending_actions_outlined,
-                  ),
-                  _metricCard(
-                    'Completed transactions',
+                    'Successful transactions',
                     '${overview.completedTransactions}',
                     Icons.check_circle_outline,
                   ),
                   _metricCard(
-                    'Completed volume',
+                    'Successful volume',
                     'MWK ${overview.completedVolume.toStringAsFixed(0)}',
                     Icons.payments_outlined,
                   ),
                 ],
-              ),
-              const SizedBox(height: 24),
-              const Text(
-                'Read-only operations view. Customer actions and payment controls are not enabled here.',
-                style: TextStyle(color: AppTheme.textGrey, height: 1.5),
               ),
             ],
           ),
@@ -325,7 +315,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         (statement['transactions'] as List).map(
           (transaction) => Map<String, dynamic>.from(transaction as Map),
         ),
-      );
+      ).where((transaction) => transaction['status'] == 'success').toList();
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
@@ -358,8 +348,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                   const Divider(height: 24),
                   Text(
                     'Current savings balance: MWK ${statement['current_savings_balance']}\n'
-                    'Transactions shown: ${statement['transaction_count']} · '
-                    'Successful: ${statement['successful_transaction_count']}\n'
+                    'Successful transactions: ${transactions.length}\n'
                     'Deposits: MWK ${statement['successful_deposit_total']} · '
                     'Withdrawals: MWK ${statement['successful_withdrawal_total']} · '
                     'Net: MWK ${statement['net_total']}',
@@ -372,8 +361,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                       contentPadding: EdgeInsets.zero,
                       title: Text(
                         '${withdrawal ? '-' : '+'}MWK ${transaction['amount']} · '
-                        '${withdrawal ? 'Withdrawal' : 'Deposit'} · '
-                        '${transaction['status']}',
+                        '${withdrawal ? 'Withdrawal' : 'Deposit'}',
                       ),
                       subtitle: Text(
                         MaterialLocalizations.of(context).formatMediumDate(
@@ -608,18 +596,12 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Recorded · deposits MWK ${report.recordedDepositTotal.toStringAsFixed(2)} · '
-                    'withdrawals MWK ${report.recordedWithdrawalTotal.toStringAsFixed(2)}',
-                  ),
-                  Text(
-                    'Verified · deposits MWK ${report.successfulDepositTotal.toStringAsFixed(2)} · '
+                    'Deposits MWK ${report.successfulDepositTotal.toStringAsFixed(2)} · '
                     'withdrawals MWK ${report.successfulWithdrawalTotal.toStringAsFixed(2)} · '
                     'net MWK ${report.successfulNetTotal.toStringAsFixed(2)}',
                   ),
                   Text(
-                    'Transactions: ${report.transactionCount} · '
-                    'Success ${report.successfulCount} · Pending ${report.pendingCount} · '
-                    'Failed ${report.failedCount}',
+                    'Successful transactions: ${report.successfulCount}',
                   ),
                 ],
               ),
@@ -627,7 +609,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           ),
           const SizedBox(height: 12),
           if (report.transactions.isEmpty)
-            const Text('No transactions recorded for this date.')
+            const Text('No successful transactions for this date.')
           else
             ...report.transactions.map(
               (transaction) => ListTile(
@@ -635,7 +617,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                 title: Text(
                   '${transaction.transactionType == 'withdrawal' ? '-' : '+'}'
                   '${transaction.currency} ${transaction.amount} · '
-                  '${transaction.transactionType} · ${transaction.status}',
+                  '${transaction.transactionType}',
                 ),
                 subtitle: Text(
                   '${transaction.customerName} · ${transaction.customerEmail}\n'
@@ -650,6 +632,36 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               ),
             ),
         ],
+      ],
+    );
+  }
+
+  Widget _buildWithdrawals() {
+    final overview = _withdrawalOverview;
+    if (overview == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('Upcoming plan withdrawals',
+            style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 8),
+        if (overview.duePlans.isEmpty)
+          const ListTile(title: Text('No plans due in this period.'))
+        else
+          ...overview.duePlans.map((plan) => Card(
+                child: ListTile(
+                  leading: const Icon(Icons.event_available_outlined),
+                  title: Text(plan.planName),
+                  subtitle: Text(
+                    '${plan.customerName} · ${plan.customerEmail}\n'
+                    '${plan.isAmountReady ? 'Goal reached' : 'Due ${MaterialLocalizations.of(context).formatShortDate(plan.targetDate!)}'}',
+                  ),
+                  isThreeLine: true,
+                  trailing: Text('MWK ${plan.currentBalance.toStringAsFixed(2)}'),
+                ),
+              )),
       ],
     );
   }
@@ -724,8 +736,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               ),
               const SizedBox(height: 8),
               const Text(
-                'Only existing accounts can be promoted. New administrators can access this dashboard after signing in again.',
-                style: TextStyle(color: AppTheme.textGrey, height: 1.4),
+                'Promote an existing account to administrator.',
+                style: TextStyle(color: AppTheme.textGrey),
               ),
             ],
           ),
@@ -839,9 +851,14 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               _AdminSection.customers,
             ),
             _drawerItem(
-              'Transactions',
+              'Successful transactions',
               Icons.receipt_long_outlined,
               _AdminSection.transactions,
+            ),
+            _drawerItem(
+              'Withdrawal schedule',
+              Icons.account_balance_wallet_outlined,
+              _AdminSection.withdrawals,
             ),
             _drawerItem(
               'Audit activity',

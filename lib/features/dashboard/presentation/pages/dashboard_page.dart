@@ -85,12 +85,11 @@ class _DashboardPageState extends State<DashboardPage>
     final userId = context.read<AuthProvider>().user?.id;
     final pendingBefore = {
       for (final transaction in transactionProvider.transactions)
-        if (transaction.transactionType == 'deposit' &&
-            transaction.status == 'pending')
+        if (transaction.status == 'pending')
           transaction.id: transaction,
     };
     try {
-      await transactionProvider.refreshPendingDeposits();
+      await transactionProvider.refreshPendingTransactions();
       if (userId != null) {
         await savingsProvider.fetchPlans(userId);
       }
@@ -109,9 +108,13 @@ class _DashboardPageState extends State<DashboardPage>
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                updated.status == 'success'
-                    ? 'Deposit confirmed and added to your savings balance.'
-                    : 'The payment failed or was cancelled. No deposit was added.',
+                updated.transactionType == 'withdrawal'
+                    ? updated.status == 'success'
+                        ? 'PayChangu confirmed your withdrawal and the savings balance was updated.'
+                        : 'PayChangu could not complete the withdrawal.'
+                    : updated.status == 'success'
+                        ? 'Deposit confirmed and added to your savings balance.'
+                        : 'The payment failed or was cancelled. No deposit was added.',
               ),
             ),
           );
@@ -125,20 +128,19 @@ class _DashboardPageState extends State<DashboardPage>
 
   void _syncPendingPaymentPolling() {
     if (!mounted) return;
-    final hasPendingDeposit = context
+    final hasPendingTransaction = context
         .read<TransactionProvider>()
         .transactions
         .any(
           (transaction) =>
-              transaction.transactionType == 'deposit' &&
               transaction.status == 'pending',
         );
-    if (hasPendingDeposit && _pendingPaymentTimer == null) {
+    if (hasPendingTransaction && _pendingPaymentTimer == null) {
       _pendingPaymentTimer = Timer.periodic(
         const Duration(seconds: 15),
         (_) => unawaited(_refreshPendingPayments(showStatusChanges: true)),
       );
-    } else if (!hasPendingDeposit) {
+    } else if (!hasPendingTransaction) {
       _pendingPaymentTimer?.cancel();
       _pendingPaymentTimer = null;
     }
@@ -196,7 +198,7 @@ class _DashboardPageState extends State<DashboardPage>
     return switch (_selectedSection) {
       _DashboardSection.home => _buildHome(user, savingsProvider),
       _DashboardSection.history => _buildTransactionHistory(),
-      _DashboardSection.statements => _buildStatements(user),
+      _DashboardSection.statements => _buildStatements(),
       _DashboardSection.profile => _buildProfile(user),
     };
   }
@@ -260,7 +262,7 @@ class _DashboardPageState extends State<DashboardPage>
               ),
               const SizedBox(height: 12),
               const Text(
-                'Create your first savings plan to unlock your dashboard and deposits.',
+                'Set a savings goal to get started.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: AppTheme.textGrey, height: 1.5),
               ),
@@ -294,10 +296,15 @@ class _DashboardPageState extends State<DashboardPage>
                   mainAxisAlignment: MainAxisAlignment.end,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(
-                      Icons.account_balance_wallet_outlined,
-                      color: Colors.white,
-                      size: 32,
+                    CircleAvatar(
+                      radius: 26,
+                      backgroundColor: Colors.white24,
+                      backgroundImage: user?.profilePictureUrl == null
+                          ? null
+                          : NetworkImage(user!.profilePictureUrl!),
+                      child: user?.profilePictureUrl == null
+                          ? const Icon(Icons.person_outline, color: Colors.white)
+                          : null,
                     ),
                     const SizedBox(height: 12),
                     Text(
@@ -364,8 +371,6 @@ class _DashboardPageState extends State<DashboardPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildWelcomeHeader(user?.fullName ?? 'User'),
-          const SizedBox(height: 24),
           _buildBalanceCard(
             savingsProvider.totalBalance,
             savingsProvider.plans,
@@ -411,14 +416,24 @@ class _DashboardPageState extends State<DashboardPage>
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        const CircleAvatar(
-          radius: 34,
-          backgroundColor: Color(0xFFF1F4F7),
-          child: Icon(
-            Icons.person_outline,
-            size: 38,
-            color: AppTheme.primaryBlue,
-          ),
+        CircleAvatar(
+          radius: 44,
+          backgroundColor: const Color(0xFFF1F4F7),
+          backgroundImage: user?.profilePictureUrl == null
+              ? null
+              : NetworkImage(user!.profilePictureUrl!),
+          child: user?.profilePictureUrl == null
+              ? const Icon(
+                  Icons.person_outline,
+                  size: 48,
+                  color: AppTheme.primaryBlue,
+                )
+              : null,
+        ),
+        TextButton.icon(
+          onPressed: user == null ? null : _editProfilePicture,
+          icon: const Icon(Icons.edit_outlined),
+          label: Text(user?.profilePictureUrl == null ? 'Add photo' : 'Change photo'),
         ),
         const SizedBox(height: 16),
         Center(
@@ -473,7 +488,65 @@ class _DashboardPageState extends State<DashboardPage>
     );
   }
 
-  Widget _buildStatements(UserEntity? user) {
+  Future<void> _editProfilePicture() async {
+    final user = context.read<AuthProvider>().user;
+    if (user == null) return;
+    final controller = TextEditingController(text: user.profilePictureUrl ?? '');
+    final result = await showDialog<({bool remove, String? url})>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(user.profilePictureUrl == null ? 'Add profile photo' : 'Change profile photo'),
+        content: TextField(
+          controller: controller,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(
+            labelText: 'Image URL',
+            hintText: 'https://example.com/photo.jpg',
+            prefixIcon: Icon(Icons.link_outlined),
+          ),
+        ),
+        actions: [
+          if (user.profilePictureUrl != null)
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, (remove: true, url: null)),
+              child: const Text('Remove photo'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(
+              dialogContext,
+              (remove: false, url: controller.text.trim()),
+            ),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (result == null || !mounted) return;
+
+    final url = result.remove ? null : result.url;
+    if (url != null) {
+      final uri = Uri.tryParse(url);
+      if (uri == null || !uri.hasAuthority || !{'http', 'https'}.contains(uri.scheme)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Enter a valid HTTP or HTTPS image URL.')),
+        );
+        return;
+      }
+    }
+
+    final error = await context.read<AuthProvider>().updateProfilePicture(url);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(error ?? (result.remove ? 'Profile photo removed.' : 'Profile photo updated.'))),
+    );
+  }
+
+  Widget _buildStatements() {
     final provider = context.watch<TransactionProvider>();
     final completed = provider.transactions
         .where((transaction) => transaction.status == 'success')
@@ -496,10 +569,6 @@ class _DashboardPageState extends State<DashboardPage>
           ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 4),
-        Text(
-          user?.email ?? '',
-          style: const TextStyle(color: AppTheme.textGrey),
-        ),
         const SizedBox(height: 16),
         Card(
           child: Padding(
@@ -507,7 +576,7 @@ class _DashboardPageState extends State<DashboardPage>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Verified net activity in loaded history'),
+                const Text('Net completed transactions'),
                 const SizedBox(height: 6),
                 Text(
                   'MWK $completed',
@@ -522,7 +591,7 @@ class _DashboardPageState extends State<DashboardPage>
         ),
         const SizedBox(height: 20),
         _buildTransactionList(
-          title: 'Verified deposits and withdrawals',
+          title: 'Successful transactions',
           successfulOnly: true,
         ),
       ],
@@ -601,13 +670,13 @@ class _DashboardPageState extends State<DashboardPage>
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
             child: Text(
-              'Verified deposits and completed withdrawals will appear here.',
+              'No successful transactions yet.',
             ),
           )
         else if (transactions.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
-            child: Text('Your transactions will appear here.'),
+            child: Text('No transactions yet.'),
           )
         else
           ...transactions.map(
@@ -653,7 +722,7 @@ class _DashboardPageState extends State<DashboardPage>
         ).formatShortDate(transaction.createdAt),
         style: const TextStyle(fontSize: 12, color: AppTheme.textGrey),
       ),
-      onTap: transaction.status == 'pending' && !isWithdrawal
+      onTap: transaction.status == 'pending'
           ? () => _refreshTransaction(context, transaction)
           : null,
     );
@@ -710,7 +779,7 @@ class _DashboardPageState extends State<DashboardPage>
             if (plan.withdrawalRequested) ...[
               const SizedBox(height: 12),
               const Text(
-                'Withdrawal request pending payout confirmation.',
+                'Withdrawal processing.',
                 style: TextStyle(color: AppTheme.textGrey),
               ),
             ],
@@ -730,9 +799,7 @@ class _DashboardPageState extends State<DashboardPage>
     final messenger = ScaffoldMessenger.of(context);
     try {
       await provider.refreshTransaction(transaction.id);
-      if (transaction.status == 'pending' &&
-          transaction.transactionType == 'deposit' &&
-          userId != null) {
+      if (transaction.status == 'pending' && userId != null) {
         await savingsProvider.fetchPlans(userId);
       }
     } catch (error) {
@@ -753,7 +820,7 @@ class _DashboardPageState extends State<DashboardPage>
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Deposit to a savings plan'),
+          title: const Text('Make a deposit'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -832,7 +899,7 @@ class _DashboardPageState extends State<DashboardPage>
       messenger.showSnackBar(
         const SnackBar(
           content: Text(
-            'Checkout opened. Your deposit stays pending until verified.',
+            'Payment started. Your balance updates after confirmation.',
           ),
         ),
       );
@@ -847,33 +914,51 @@ class _DashboardPageState extends State<DashboardPage>
     }
   }
 
-  Widget _buildWelcomeHeader(String name) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('Welcome back', style: TextStyle(color: AppTheme.textGrey)),
-        Text(
-          name,
-          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-        ),
-      ],
-    );
-  }
-
   Future<void> _requestWithdrawal(SavingsPlan plan) async {
     final detailsController = TextEditingController();
+    final nameController = TextEditingController();
+    final amountController = TextEditingController(
+      text: plan.currentBalance.floor().toString(),
+    );
     var destinationType = 'mobile_money';
     final messenger = ScaffoldMessenger.of(context);
     final transactionProvider = context.read<TransactionProvider>();
-    final details = await showDialog<({String type, String details})>(
+    Map<String, List<Map<String, String>>> options;
+    try {
+      options = await transactionProvider.getPayoutOptions();
+    } catch (error) {
+      detailsController.dispose();
+      nameController.dispose();
+      amountController.dispose();
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text(error.toString())));
+      return;
+    }
+    final initialOperators = options['mobile_money'] ?? const [];
+    var selectedProviderId =
+        initialOperators.isEmpty ? '' : initialOperators.first['id'] ?? '';
+    final details = await showDialog<({
+      String type,
+      String providerId,
+      String destination,
+      String name,
+      String amount,
+    })>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
           title: Text('Withdraw from ${plan.name}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
               Text('Available: MWK ${plan.currentBalance.toStringAsFixed(2)}'),
+              const SizedBox(height: 12),
+              TextField(
+                controller: amountController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Amount to withdraw (MWK)'),
+              ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
                 initialValue: destinationType,
@@ -887,25 +972,57 @@ class _DashboardPageState extends State<DashboardPage>
                 ],
                 onChanged: (value) {
                   if (value != null) {
-                    setDialogState(() => destinationType = value);
+                    setDialogState(() {
+                      destinationType = value;
+                      final availableOptions =
+                          options[value == 'bank' ? 'banks' : 'mobile_money'] ??
+                              const [];
+                      selectedProviderId = availableOptions.isEmpty
+                          ? ''
+                          : availableOptions.first['id'] ?? '';
+                    });
                   }
                 },
               ),
               const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                key: ValueKey(destinationType),
+                initialValue: selectedProviderId.isEmpty ? null : selectedProviderId,
+                decoration: InputDecoration(
+                  labelText: destinationType == 'bank' ? 'Bank' : 'Mobile money provider',
+                ),
+                items: (options[destinationType == 'bank' ? 'banks' : 'mobile_money'] ?? const [])
+                    .map((option) => DropdownMenuItem<String>(
+                          value: option['id'],
+                          child: Text(option['name'] ?? ''),
+                        ))
+                    .toList(),
+                onChanged: (value) {
+                  if (value != null) setDialogState(() => selectedProviderId = value);
+                },
+              ),
+              const SizedBox(height: 12),
+              if (destinationType == 'bank')
+                TextField(
+                  controller: nameController,
+                  decoration: const InputDecoration(labelText: 'Account holder name'),
+                ),
+              if (destinationType == 'bank') const SizedBox(height: 12),
               TextField(
                 controller: detailsController,
                 decoration: InputDecoration(
                   labelText: destinationType == 'bank'
-                      ? 'Bank account details'
+                      ? 'Bank account number'
                       : 'Mobile money number',
                 ),
               ),
               const SizedBox(height: 8),
               const Text(
-                'This request is recorded as pending. It is not marked paid until the payout is confirmed.',
+                'PayChangu sends the amount entered. Fees may apply.',
                 style: TextStyle(fontSize: 12),
               ),
-            ],
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -915,9 +1032,12 @@ class _DashboardPageState extends State<DashboardPage>
             ElevatedButton(
               onPressed: () => Navigator.pop(dialogContext, (
                 type: destinationType,
-                details: detailsController.text.trim(),
+                providerId: selectedProviderId,
+                destination: detailsController.text.trim(),
+                name: nameController.text.trim(),
+                amount: amountController.text.trim(),
               )),
-              child: const Text('Request withdrawal'),
+              child: const Text('Pay out with PayChangu'),
             ),
           ],
         ),
@@ -925,8 +1045,18 @@ class _DashboardPageState extends State<DashboardPage>
     );
     final destinationDetails = detailsController.text.trim();
     detailsController.dispose();
+    nameController.dispose();
+    amountController.dispose();
     if (details == null) return;
-    if (destinationDetails.length < 5) {
+    final amount = int.tryParse(details.amount);
+    if (amount == null || amount <= 0 || amount > plan.currentBalance) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Enter an amount within the available balance.')),
+      );
+      return;
+    }
+    if (destinationDetails.length < 5 || details.providerId.isEmpty ||
+        (details.type == 'bank' && details.name.length < 2)) {
       messenger.showSnackBar(
         const SnackBar(content: Text('Enter valid payout details.')),
       );
@@ -934,18 +1064,28 @@ class _DashboardPageState extends State<DashboardPage>
     }
 
     try {
-      await transactionProvider.requestWithdrawal(
+      final payout = await transactionProvider.requestWithdrawal(
         planId: plan.id,
         destinationType: details.type,
         destinationDetails: destinationDetails,
+        destinationName: details.name.isEmpty ? null : details.name,
+        amount: amount,
+        payoutProviderId: details.providerId,
       );
       if (!mounted) return;
       messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Withdrawal recorded as pending payout confirmation.'),
+        SnackBar(
+          content: Text(payout.status == 'success'
+          ? 'Withdrawal complete: MWK $amount.'
+              : 'Withdrawal submitted. Your balance updates after confirmation.'),
         ),
       );
+      final userId = context.read<AuthProvider>().user?.id;
+      if (userId != null && payout.status == 'success') {
+        await context.read<SavingsProvider>().fetchPlans(userId);
+      }
       await transactionProvider.loadTransactions();
+      _syncPendingPaymentPolling();
     } catch (error) {
       if (!mounted) return;
       messenger.showSnackBar(SnackBar(content: Text(error.toString())));

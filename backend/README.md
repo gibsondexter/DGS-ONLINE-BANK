@@ -38,8 +38,8 @@ This bootstrap allowlist is checked by the API; the Flutter client cannot
 grant itself admin privileges. A bootstrap owner can promote other existing
 accounts from the Administrators section. Promotions are stored in the
 database and written to `admin_audit_logs`. Customer support can search by
-name, email, or phone, inspect savings balances and transaction history
-(including pending and failed records), filter by date range, and download a
+name, email, or phone, inspect savings balances and successful transaction history,
+filter by date range, and download a
 CSV from Flutter Web. Administrator removal is not exposed in the dashboard.
 
 ## Google sign-in
@@ -79,3 +79,14 @@ in that PayChangu settings area; do not copy `PAYCHANGU_SECRET_KEY` into it.
 The callback and return pages only pass the transaction reference back to the
 app. The app calls the authenticated transaction endpoint, which verifies the
 payment with PayChangu before the API updates the savings balance.
+
+### Payouts
+
+Customer withdrawals use PayChangu's bank or mobile-money payout APIs from the
+server. PayChangu must activate API payouts for the merchant account, complete
+its KYC requirements, and have enough transferable funds in its main balance.
+The customer enters the payout amount and destination; the API sends that exact
+amount and reduces the savings-plan balance only after PayChangu reports a
+successful payout. PayChangu's payout fee is charged according to the merchant
+account's payout terms and may be deducted from the merchant's PayChangu balance.
+Configure the PayChangu webhook URL above to receive payout status updates.

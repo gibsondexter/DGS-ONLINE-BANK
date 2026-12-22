@@ -14,7 +14,12 @@ abstract class TransactionRepository {
 
   Future<TransactionEntity> requestWithdrawal({
     required String planId,
+    required int amount,
     required String destinationType,
     required String destinationDetails,
+    required String? destinationName,
+    required String payoutProviderId,
   });
+
+  Future<Map<String, List<Map<String, String>>>> getPayoutOptions();
 }

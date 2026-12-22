@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
-import 'forgot_password_page.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -77,18 +76,6 @@ class _LoginPageState extends State<LoginPage> {
                 obscureText: !_isPasswordVisible,
                 validator: (value) =>
                     (value?.length ?? 0) >= 6 ? null : 'Password too short',
-              ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => const ForgotPasswordPage(),
-                    ),
-                  ),
-                  child: const Text('Forgot password?'),
-                ),
               ),
               const SizedBox(height: 30),
               if (authProvider.isLoading)

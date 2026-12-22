@@ -76,13 +76,19 @@ class TransactionRepositoryImpl implements TransactionRepository {
   @override
   Future<TransactionEntity> requestWithdrawal({
     required String planId,
+    required int amount,
     required String destinationType,
     required String destinationDetails,
+    required String? destinationName,
+    required String payoutProviderId,
   }) async {
     final response = await _apiClient.post('/transactions/withdraw', {
       'plan_id': planId,
+      'amount': amount,
       'destination_type': destinationType,
       'destination_details': destinationDetails,
+      if (destinationName != null) 'destination_name': destinationName,
+      'payout_provider_id': payoutProviderId,
     });
     final rawData = response['data'];
     if (rawData is! Map) {
@@ -91,5 +97,26 @@ class TransactionRepositoryImpl implements TransactionRepository {
       );
     }
     return TransactionModel.fromJson(Map<String, dynamic>.from(rawData));
+  }
+
+  @override
+  Future<Map<String, List<Map<String, String>>>> getPayoutOptions() async {
+    final response = await _apiClient.get('/transactions/payout-options');
+    final rawData = response['data'];
+    if (rawData is! Map) {
+      throw const FormatException('The API returned invalid payout options.');
+    }
+    List<Map<String, String>> parseOptions(Object? value) {
+      if (value is! List) return const [];
+      return value.map((item) {
+        final option = Map<String, dynamic>.from(item as Map);
+        return {'id': option['id'] as String, 'name': option['name'] as String};
+      }).toList();
+    }
+    final data = Map<String, dynamic>.from(rawData);
+    return {
+      'banks': parseOptions(data['banks']),
+      'mobile_money': parseOptions(data['mobile_money']),
+    };
   }
 }

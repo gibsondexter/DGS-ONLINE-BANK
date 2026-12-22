@@ -2,7 +2,6 @@ const bcrypt = require('bcryptjs');
 const cors = require('cors');
 const {
   createHmac,
-  randomInt,
   randomUUID,
   timingSafeEqual,
 } = require('node:crypto');
@@ -10,7 +9,6 @@ const express = require('express');
 const { rateLimit } = require('express-rate-limit');
 const helmet = require('helmet');
 const { OAuth2Client } = require('google-auth-library');
-const nodemailer = require('nodemailer');
 const { z } = require('zod');
 const { createToken, requireAuth } = require('./auth');
 const googleOAuthClient = new OAuth2Client();
@@ -34,10 +32,6 @@ const googleSignInSchema = z.object({
 const verifyOtpSchema = z.object({
   email: z.string().trim().email().max(254),
   code: z.string().regex(/^\d{6}$/),
-});
-
-const forgotPasswordSchema = z.object({
-  email: z.string().trim().email().max(254),
 });
 
 const resetPasswordSchema = z.object({
@@ -79,8 +73,11 @@ const depositSchema = z.object({
 
 const withdrawalSchema = z.object({
   plan_id: z.string().uuid(),
+  amount: z.coerce.number().int().positive().max(100000000),
   destination_type: z.enum(['bank', 'mobile_money']),
   destination_details: z.string().trim().min(5).max(160),
+  destination_name: z.string().trim().min(2).max(120).optional(),
+  payout_provider_id: z.string().uuid(),
 }).superRefine((withdrawal, context) => {
   if (
     withdrawal.destination_type === 'mobile_money' &&
@@ -95,12 +92,15 @@ const withdrawalSchema = z.object({
 });
 
 const paymentWebhookSchema = z.object({
-  tx_ref: z.string().min(1).max(128),
-});
+  tx_ref: z.string().min(1).max(128).optional(),
+  charge_id: z.string().min(1).max(128).optional(),
+  event_type: z.string().max(64).optional(),
+}).refine((payload) => payload.tx_ref || payload.charge_id);
 
 const paymentReturnSchema = z.object({
   tx_ref: z.string().uuid(),
   status: z.string().max(32).optional(),
+  dgs_origin: z.string().url().optional(),
 });
 
 const adminDateQuerySchema = z.object({
@@ -149,87 +149,6 @@ function isAdminEmail(email) {
 
 function isAdminUser(user) {
   return user?.role === 'admin' || isAdminEmail(user?.email);
-}
-
-async function sendPasswordResetCodeEmail(email, code) {
-  const { SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_FROM } = process.env;
-  if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS || !SMTP_FROM) {
-    const error = new Error('Email delivery is not configured on the server.');
-    error.statusCode = 503;
-    throw error;
-  }
-
-  const port = Number(process.env.SMTP_PORT || 587);
-  const transporter = nodemailer.createTransport({
-    host: SMTP_HOST,
-    port,
-    secure: process.env.SMTP_SECURE === 'true',
-    auth: { user: SMTP_USER, pass: SMTP_PASS },
-  });
-  await transporter.sendMail({
-    from: SMTP_FROM,
-    to: email,
-    subject: 'Reset your DGS Online Bank password',
-    text: `Your password reset code is ${code}. It expires in 10 minutes. If you did not request a password reset, you can ignore this email.`,
-  });
-}
-
-async function sendPlanReadyEmail(email, planName) {
-  const { SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_FROM } = process.env;
-  if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS || !SMTP_FROM) {
-    throw configurationError('Email notifications are not configured on the server.');
-  }
-
-  const port = Number(process.env.SMTP_PORT || 587);
-  const transporter = nodemailer.createTransport({
-    host: SMTP_HOST,
-    port,
-    secure: process.env.SMTP_SECURE === 'true',
-    auth: { user: SMTP_USER, pass: SMTP_PASS },
-  });
-  await transporter.sendMail({
-    from: SMTP_FROM,
-    to: email,
-    subject: 'Your DGS Online Bank savings plan is ready',
-    text: `Your savings plan "${planName}" has reached its withdrawal date or target. Sign in to DGS Online Bank to review your plan and withdrawal options.`,
-  });
-}
-
-async function notifyReadyPlans(pool, sendPlanReady = sendPlanReadyEmail) {
-  const readyPlans = await pool.query(
-    `SELECT sp.id, sp.name, u.email
-     FROM savings_plans sp
-     JOIN users u ON u.id = sp.user_id
-     WHERE sp.ready_email_sent_at IS NULL
-       AND (
-         (sp.type = 'amountReached' AND sp.current_balance >= sp.target_amount)
-         OR (sp.type = 'dateReached'
-             AND sp.target_date <= (NOW() AT TIME ZONE 'Africa/Blantyre')::date)
-       )
-     ORDER BY sp.created_at ASC
-     LIMIT 100`,
-  );
-
-  for (const plan of readyPlans.rows) {
-    const claimed = await pool.query(
-      `UPDATE savings_plans
-       SET ready_email_sent_at = NOW()
-       WHERE id = $1 AND ready_email_sent_at IS NULL
-       RETURNING id`,
-      [plan.id],
-    );
-    if (claimed.rowCount !== 1) continue;
-
-    try {
-      await sendPlanReady(plan.email, plan.name);
-    } catch (error) {
-      await pool.query(
-        'UPDATE savings_plans SET ready_email_sent_at = NULL WHERE id = $1',
-        [plan.id],
-      );
-      throw error;
-    }
-  }
 }
 
 function hashOtp(code) {
@@ -282,6 +201,7 @@ async function initiatePayChanguPayment({
   txRef,
   email,
   fullName,
+  returnOrigin,
 }) {
   const {
     PAYCHANGU_SECRET_KEY: secretKey,
@@ -302,6 +222,12 @@ async function initiatePayChanguPayment({
   }
 
   const [firstName = 'Customer', ...lastNameParts] = fullName.trim().split(/\s+/);
+  const callback = new URL(callbackUrl);
+  const returnPage = new URL(returnUrl);
+  if (returnOrigin) {
+    callback.searchParams.set('dgs_origin', returnOrigin);
+    returnPage.searchParams.set('dgs_origin', returnOrigin);
+  }
   const response = await fetch('https://api.paychangu.com/payment', {
     method: 'POST',
     headers: {
@@ -317,8 +243,8 @@ async function initiatePayChanguPayment({
       ...(lastNameParts.length > 0
         ? { last_name: lastNameParts.join(' ') }
         : {}),
-      callback_url: callbackUrl,
-      return_url: returnUrl,
+      callback_url: callback.toString(),
+      return_url: returnPage.toString(),
       tx_ref: txRef,
       customization: {
         title: 'DGS Online Bank deposit',
@@ -376,6 +302,112 @@ async function verifyPayChanguPayment(txRef) {
   return payload.data;
 }
 
+async function getPayChanguPayoutOptions() {
+  const [banksResponse, operatorsResponse] = await Promise.all([
+    fetch('https://api.paychangu.com/direct-charge/payouts/supported-banks?currency=MWK', {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(15000),
+    }),
+    fetch('https://api.paychangu.com/mobile-money/', {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(15000),
+    }),
+  ]);
+  const [banks, operators] = await Promise.all([
+    banksResponse.json(),
+    operatorsResponse.json(),
+  ]);
+  if (!banksResponse.ok || !operatorsResponse.ok ||
+      banks.status !== 'success' || operators.status !== 'success') {
+    throw new Error('PayChangu payout destinations are unavailable.');
+  }
+  return {
+    banks: (banks.data || []).map(({ uuid, name }) => ({ id: uuid, name })),
+    mobile_money: (operators.data || [])
+      .filter((operator) =>
+        operator.supports_withdrawals === true &&
+        ['airtel money', 'tnm mpamba'].includes(String(operator.name).toLowerCase()))
+      .map(({ ref_id, name }) => ({ id: ref_id, name })),
+  };
+}
+
+async function initiatePayChanguPayout({
+  amount,
+  chargeId,
+  type,
+  providerId,
+  destinationDetails,
+  destinationName,
+  email,
+}) {
+  const secretKey = process.env.PAYCHANGU_SECRET_KEY;
+  if (!secretKey) {
+    const error = configurationError('PayChangu payouts are not configured on the server.');
+    error.definitive = true;
+    throw error;
+  }
+  const isBank = type === 'bank';
+  const body = isBank
+    ? {
+        payout_method: 'bank_transfer',
+        bank_uuid: providerId,
+        amount: String(amount),
+        charge_id: chargeId,
+        bank_account_name: destinationName,
+        bank_account_number: destinationDetails,
+        email,
+      }
+    : {
+        mobile: destinationDetails,
+        mobile_money_operator_ref_id: providerId,
+        amount: String(amount),
+        charge_id: chargeId,
+        email,
+      };
+  const response = await fetch(
+    isBank
+      ? 'https://api.paychangu.com/direct-charge/payouts/initialize'
+      : 'https://api.paychangu.com/mobile-money/payouts/initialize',
+    {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${secretKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20000),
+    },
+  );
+  const payload = await response.json();
+  if (!response.ok || payload.status !== 'success') {
+    const error = new Error('PayChangu could not submit this payout. Check payout access and available balance.');
+    error.definitive = true;
+    throw error;
+  }
+  return payload.data?.transaction || payload.data;
+}
+
+async function verifyPayChanguPayout(chargeId, type) {
+  const secretKey = process.env.PAYCHANGU_SECRET_KEY;
+  if (!secretKey) throw configurationError('PayChangu payouts are not configured on the server.');
+  const path = type === 'bank'
+    ? `/direct-charge/transactions/${encodeURIComponent(chargeId)}/details`
+    : `/mobile-money/payments/${encodeURIComponent(chargeId)}/details`;
+  const response = await fetch(`https://api.paychangu.com${path}`, {
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${secretKey}`,
+    },
+    signal: AbortSignal.timeout(15000),
+  });
+  const payload = await response.json();
+  if (!response.ok || !payload.data) {
+    throw new Error('PayChangu could not verify this payout yet.');
+  }
+  return payload.data;
+}
+
 function isValidWebhookSignature(rawBody, signature, secret) {
   if (typeof signature !== 'string' || !/^[a-f0-9]{64}$/i.test(signature)) {
     return false;
@@ -390,6 +422,7 @@ function parsePayChanguReturn(req) {
   return paymentReturnSchema.safeParse({
     tx_ref: params?.tx_ref,
     status: params?.status,
+    dgs_origin: params?.dgs_origin,
   });
 }
 
@@ -416,11 +449,12 @@ function renderPayChanguReturnPage(res, txRef, providerStatus) {
 function createApp(
   pool,
   {
-    sendPasswordResetCode = sendPasswordResetCodeEmail,
     verifyGoogleToken = verifyGoogleIdentityToken,
     initiatePayment = initiatePayChanguPayment,
     verifyPayment = verifyPayChanguPayment,
-    sendPlanReady = sendPlanReadyEmail,
+    payoutOptions = getPayChanguPayoutOptions,
+    initiatePayout = initiatePayChanguPayout,
+    verifyPayout = verifyPayChanguPayout,
   } = {},
 ) {
   const app = express();
@@ -430,8 +464,7 @@ function createApp(
     .filter(Boolean);
   const allowAllOrigins = configuredOrigins.includes('*');
 
-  function trustedBrowserOrigin(req) {
-    const origin = req.get('origin');
+  function trustedBrowserOrigin(origin) {
     if (!origin) return null;
     try {
       const parsed = new URL(origin);
@@ -511,16 +544,21 @@ function createApp(
 
       try {
         const transactionResult = await pool.query(
-          `SELECT id, tx_ref, amount, currency, status
+          `SELECT id, tx_ref, amount, currency, status, transaction_type,
+                  destination_type, plan_id
            FROM payment_transactions
-           WHERE tx_ref = $1 AND transaction_type = 'deposit'`,
-          [parsed.data.tx_ref],
+           WHERE tx_ref = $1`,
+          [parsed.data.tx_ref || parsed.data.charge_id],
         );
         const transaction = transactionResult.rows[0];
         if (!transaction) {
           return res.status(404).json({ error: 'Payment transaction not found.' });
         }
-        await verifyAndUpdatePayment(pool, verifyPayment, transaction);
+        if (transaction.transaction_type === 'withdrawal') {
+          await verifyAndUpdatePayout(pool, verifyPayout, transaction);
+        } else {
+          await verifyAndUpdatePayment(pool, verifyPayment, transaction);
+        }
         return res.status(200).json({ success: true });
       } catch (error) {
         return next(error);
@@ -536,38 +574,18 @@ function createApp(
       return res.status(400).type('text/plain').send('Invalid PayChangu return details.');
     }
     try {
-      const result = await pool.query(
-        `SELECT return_origin FROM payment_transactions
-         WHERE tx_ref = $1 AND transaction_type = 'deposit'`,
-        [parsed.data.tx_ref],
-      );
-      const transaction = result.rows[0];
-      if (!transaction) {
-        return res.status(404).type('text/plain').send('Payment transaction not found.');
-      }
-      const returnOrigin = transaction.return_origin;
+      const returnOrigin = trustedBrowserOrigin(parsed.data.dgs_origin);
       if (returnOrigin) {
-        let safeOrigin;
-        try {
-          const candidate = new URL(returnOrigin);
-          if (candidate.origin === returnOrigin && candidate.pathname === '/') {
-            safeOrigin = candidate.origin;
-          }
-        } catch {
-          safeOrigin = undefined;
-        }
-        if (safeOrigin) {
-          const appUrl = new URL(safeOrigin);
-          appUrl.searchParams.set('payment_tx_ref', parsed.data.tx_ref);
-          const providerStatus = ['success', 'failed', 'pending'].includes(
-            parsed.data.status,
-          )
-            ? parsed.data.status
-            : 'pending';
-          appUrl.searchParams.set('payment_status', providerStatus);
-          res.set('Cache-Control', 'no-store');
-          return res.redirect(303, appUrl.toString());
-        }
+        const appUrl = new URL(returnOrigin);
+        appUrl.searchParams.set('payment_tx_ref', parsed.data.tx_ref);
+        const providerStatus = ['success', 'failed', 'pending'].includes(
+          parsed.data.status,
+        )
+          ? parsed.data.status
+          : 'pending';
+        appUrl.searchParams.set('payment_status', providerStatus);
+        res.set('Cache-Control', 'no-store');
+        return res.redirect(303, appUrl.toString());
       }
       return renderPayChanguReturnPage(
         res,
@@ -621,7 +639,7 @@ function createApp(
         `INSERT INTO users (email, password_hash, full_name, phone_number)
          VALUES (LOWER($1), $2, $3, $4)
          ON CONFLICT DO NOTHING
-         RETURNING id, email, full_name, phone_number, created_at, role`,
+         RETURNING id, email, full_name, phone_number, profile_picture_url, created_at, role`,
         [email, passwordHash, fullName, phoneNumber],
       );
       if (result.rowCount === 0) {
@@ -653,13 +671,13 @@ function createApp(
         `INSERT INTO users (email, password_hash, full_name)
          VALUES (LOWER($1), NULL, $2)
          ON CONFLICT DO NOTHING
-         RETURNING id, email, full_name, phone_number, created_at, role`,
+         RETURNING id, email, full_name, phone_number, profile_picture_url, created_at, role`,
         [email, fullName],
       );
       let user = insertResult.rows[0];
       if (!user) {
         const existingResult = await pool.query(
-          `SELECT id, email, full_name, phone_number, created_at, role
+          `SELECT id, email, full_name, phone_number, profile_picture_url, created_at, role
            FROM users WHERE LOWER(email) = LOWER($1)`,
           [email],
         );
@@ -688,7 +706,7 @@ function createApp(
     try {
       const { email, password } = parsed.data;
       const result = await pool.query(
-        `SELECT id, email, password_hash, full_name, phone_number, created_at, role
+        `SELECT id, email, password_hash, full_name, phone_number, profile_picture_url, created_at, role
          FROM users WHERE LOWER(email) = LOWER($1)`,
         [email],
       );
@@ -717,7 +735,8 @@ function createApp(
     try {
       const { email, code } = parsed.data;
       const result = await pool.query(
-        `SELECT u.id, u.email, u.full_name, u.phone_number, u.created_at, u.role,
+        `SELECT u.id, u.email, u.full_name, u.phone_number, u.profile_picture_url,
+                u.created_at, u.role,
                 otp.code_hash, otp.attempts, otp.expires_at
          FROM email_login_otps otp
          JOIN users u ON u.id = otp.user_id
@@ -763,46 +782,9 @@ function createApp(
   });
 
   authRouter.post('/forgot-password', async (req, res, next) => {
-    const parsed = forgotPasswordSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ error: 'Enter a valid email address.' });
-    }
-
-    try {
-      const { email } = parsed.data;
-      const result = await pool.query(
-        'SELECT id, email FROM users WHERE LOWER(email) = LOWER($1)',
-        [email],
-      );
-      const user = result.rows[0];
-      if (user) {
-        const code = String(randomInt(0, 1000000)).padStart(6, '0');
-        await pool.query(
-          `INSERT INTO password_reset_otps (user_id, code_hash, expires_at, attempts)
-           VALUES ($1, $2, NOW() + INTERVAL '10 minutes', 0)
-           ON CONFLICT (user_id) DO UPDATE
-           SET code_hash = EXCLUDED.code_hash,
-               expires_at = EXCLUDED.expires_at,
-               attempts = 0`,
-          [user.id, hashOtp(code)],
-        );
-        try {
-          await sendPasswordResetCode(user.email, code);
-        } catch (error) {
-          await pool.query(
-            'DELETE FROM password_reset_otps WHERE user_id = $1',
-            [user.id],
-          );
-          throw error;
-        }
-      }
-
-      return res.json({
-        message: 'If an account exists for this email, a reset code has been sent.',
-      });
-    } catch (error) {
-      return next(error);
-    }
+    return res.status(410).json({
+      error: 'Email password resets are temporarily unavailable. Contact an administrator for help.',
+    });
   });
 
   authRouter.post('/reset-password', async (req, res, next) => {
@@ -886,7 +868,7 @@ function createApp(
   authRouter.get('/me', requireAuth, async (req, res, next) => {
     try {
       const result = await pool.query(
-        `SELECT id, email, full_name, phone_number, created_at, role
+        `SELECT id, email, full_name, phone_number, profile_picture_url, created_at, role
          FROM users WHERE id = $1`,
         [req.userId],
       );
@@ -908,8 +890,34 @@ function createApp(
     try {
       const result = await pool.query(
         `UPDATE users SET phone_number = $1 WHERE id = $2
-         RETURNING id, email, full_name, phone_number, created_at, role`,
+         RETURNING id, email, full_name, phone_number, profile_picture_url, created_at, role`,
         [parsed.data.phone_number, req.userId],
+      );
+      if (result.rowCount === 0) {
+        return res.status(404).json({ error: 'Account not found.' });
+      }
+      return res.json({ user: toUserJson(result.rows[0]) });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  authRouter.post('/update-profile-picture', requireAuth, async (req, res, next) => {
+    const parsed = z.object({
+      profile_picture_url: z.union([
+        z.string().trim().url().max(2048).refine((value) => /^https?:\/\//i.test(value)),
+        z.null(),
+      ]),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Enter a valid profile picture URL.' });
+    }
+
+    try {
+      const result = await pool.query(
+        `UPDATE users SET profile_picture_url = $1 WHERE id = $2
+         RETURNING id, email, full_name, phone_number, profile_picture_url, created_at, role`,
+        [parsed.data.profile_picture_url, req.userId],
       );
       if (result.rowCount === 0) {
         return res.status(404).json({ error: 'Account not found.' });
@@ -1061,8 +1069,6 @@ function createApp(
              WHERE created_at >= NOW() - INTERVAL '7 days')::int AS new_accounts_7d,
            (SELECT COUNT(*) FROM savings_plans)::int AS savings_plan_count,
            (SELECT COUNT(*) FROM payment_transactions
-             WHERE status = 'pending')::int AS pending_transactions,
-           (SELECT COUNT(*) FROM payment_transactions
              WHERE status = 'success')::int AS completed_transactions,
            COALESCE((SELECT SUM(amount) FROM payment_transactions
              WHERE status = 'success'), 0) AS completed_volume`,
@@ -1073,7 +1079,6 @@ function createApp(
           account_count: Number(row.account_count),
           new_accounts_7d: Number(row.new_accounts_7d),
           savings_plan_count: Number(row.savings_plan_count),
-          pending_transactions: Number(row.pending_transactions),
           completed_transactions: Number(row.completed_transactions),
           completed_volume: Number(row.completed_volume),
         },
@@ -1156,6 +1161,7 @@ function createApp(
                 created_at, updated_at
          FROM payment_transactions
          WHERE user_id = $1
+           AND status = 'success'
            AND ($2::date IS NULL OR (created_at AT TIME ZONE 'Africa/Blantyre')::date >= $2::date)
            AND ($3::date IS NULL OR (created_at AT TIME ZONE 'Africa/Blantyre')::date <= $3::date)
          ORDER BY created_at DESC`,
@@ -1224,6 +1230,7 @@ function createApp(
                 t.created_at, t.updated_at, u.email, u.full_name
          FROM payment_transactions t
          JOIN users u ON u.id = t.user_id
+         WHERE t.status = 'success'
          ORDER BY t.created_at DESC
          LIMIT $1 OFFSET $2`,
         [parsed.data.limit, parsed.data.offset],
@@ -1240,6 +1247,48 @@ function createApp(
     }
   });
 
+  adminRouter.get('/withdrawals', async (req, res, next) => {
+    try {
+      await recordAdminAccess(pool, req.userId, 'withdrawals.listed');
+      const duePlans = await pool.query(
+        `SELECT sp.id, sp.name, sp.type, sp.target_amount, sp.target_date,
+                sp.current_balance, u.full_name AS customer_name,
+                u.email AS customer_email
+         FROM savings_plans sp
+         JOIN users u ON u.id = sp.user_id
+         WHERE (
+           (sp.type = 'dateReached'
+             AND sp.target_date BETWEEN (NOW() AT TIME ZONE 'Africa/Blantyre')::date
+                                    AND ((NOW() AT TIME ZONE 'Africa/Blantyre')::date + 30))
+           OR (sp.type = 'amountReached' AND sp.current_balance >= sp.target_amount)
+         )
+         AND sp.current_balance > 0
+         AND NOT EXISTS (
+           SELECT 1 FROM payment_transactions t
+           WHERE t.plan_id = sp.id AND t.transaction_type = 'withdrawal'
+             AND t.status = 'pending'
+         )
+         ORDER BY sp.target_date NULLS FIRST, sp.created_at ASC`,
+      );
+      return res.json({
+        data: {
+          due_plans: duePlans.rows.map((row) => ({
+            id: row.id,
+            plan_name: row.name,
+            customer_name: row.customer_name,
+            customer_email: row.customer_email,
+            current_balance: Number(row.current_balance),
+            target_amount: row.target_amount == null ? null : Number(row.target_amount),
+            target_date: row.target_date,
+            type: row.type,
+          })),
+        },
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   adminRouter.get('/reports/daily', async (req, res, next) => {
     const parsed = adminDateQuerySchema.safeParse(req.query);
     if (!parsed.success) {
@@ -1250,22 +1299,13 @@ function createApp(
       await recordAdminAccess(pool, req.userId, 'transactions.daily_reported');
       const totalsResult = await pool.query(
         `SELECT
-           COUNT(*)::int AS transaction_count,
-           COUNT(*) FILTER (WHERE status = 'success')::int AS successful_count,
-           COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_count,
-           COUNT(*) FILTER (WHERE status = 'failed')::int AS failed_count,
-           COALESCE(SUM(amount) FILTER (WHERE transaction_type = 'deposit'), 0) AS recorded_deposit_total,
-           COALESCE(SUM(amount) FILTER (WHERE transaction_type = 'withdrawal'), 0) AS recorded_withdrawal_total,
-           COALESCE(SUM(amount) FILTER (
-             WHERE status = 'success' AND transaction_type = 'deposit'
-           ), 0) AS successful_deposit_total,
-           COALESCE(SUM(amount) FILTER (
-             WHERE status = 'success' AND transaction_type = 'withdrawal'
-           ), 0) AS successful_withdrawal_total
+           COUNT(*)::int AS successful_count,
+           COALESCE(SUM(amount) FILTER (WHERE transaction_type = 'deposit'), 0) AS successful_deposit_total,
+           COALESCE(SUM(amount) FILTER (WHERE transaction_type = 'withdrawal'), 0) AS successful_withdrawal_total
          FROM payment_transactions
-         WHERE (created_at AT TIME ZONE 'Africa/Blantyre')::date = $1::date
-            OR (status = 'success'
-                AND (updated_at AT TIME ZONE 'Africa/Blantyre')::date = $1::date)`,
+         WHERE status = 'success'
+           AND ((created_at AT TIME ZONE 'Africa/Blantyre')::date = $1::date
+             OR (updated_at AT TIME ZONE 'Africa/Blantyre')::date = $1::date)`,
         [parsed.data.date],
       );
       const transactionsResult = await pool.query(
@@ -1274,9 +1314,10 @@ function createApp(
                 t.created_at, t.updated_at, u.email, u.full_name
          FROM payment_transactions t
          JOIN users u ON u.id = t.user_id
-         WHERE (t.created_at AT TIME ZONE 'Africa/Blantyre')::date = $1::date
+         WHERE t.status = 'success'
+           AND ((t.created_at AT TIME ZONE 'Africa/Blantyre')::date = $1::date
             OR (t.status = 'success'
-                AND (t.updated_at AT TIME ZONE 'Africa/Blantyre')::date = $1::date)
+                AND (t.updated_at AT TIME ZONE 'Africa/Blantyre')::date = $1::date))
          ORDER BY t.updated_at DESC
          LIMIT 500`,
         [parsed.data.date],
@@ -1285,12 +1326,7 @@ function createApp(
       return res.json({
         data: {
           date: parsed.data.date,
-          transaction_count: Number(totals.transaction_count),
           successful_count: Number(totals.successful_count),
-          pending_count: Number(totals.pending_count),
-          failed_count: Number(totals.failed_count),
-          recorded_deposit_total: Number(totals.recorded_deposit_total),
-          recorded_withdrawal_total: Number(totals.recorded_withdrawal_total),
           successful_deposit_total: Number(totals.successful_deposit_total),
           successful_withdrawal_total: Number(totals.successful_withdrawal_total),
           successful_net_total:
@@ -1356,7 +1392,7 @@ function createApp(
                   SELECT 1 FROM payment_transactions t
                   WHERE t.plan_id = savings_plans.id
                     AND t.transaction_type = 'withdrawal'
-                    AND t.status IN ('pending', 'success')
+                    AND t.status = 'pending'
                 ) AS withdrawal_requested,
                 CASE
                   WHEN type = 'amountReached' THEN current_balance >= target_amount
@@ -1367,7 +1403,6 @@ function createApp(
          FROM savings_plans WHERE user_id = $1 ORDER BY created_at DESC`,
         [req.userId],
       );
-      await notifyReadyPlans(pool, sendPlanReady);
       return res.json({ data: result.rows.map(toSavingsPlanJson) });
     } catch (error) {
       return next(error);
@@ -1417,6 +1452,13 @@ function createApp(
 
   const transactionsRouter = express.Router();
   transactionsRouter.use(requireAuth);
+  transactionsRouter.get('/payout-options', async (_req, res, next) => {
+    try {
+      return res.json({ data: await payoutOptions() });
+    } catch (error) {
+      return next(error);
+    }
+  });
   transactionsRouter.get('/', async (req, res, next) => {
     try {
       const result = await pool.query(
@@ -1469,6 +1511,17 @@ function createApp(
         );
         return res.json({ data: toTransactionJson(refreshed.rows[0]) });
       }
+      if (transaction.status === 'pending' && transaction.transaction_type === 'withdrawal') {
+        await verifyAndUpdatePayout(pool, verifyPayout, transaction);
+        const refreshed = await pool.query(
+          `SELECT id, tx_ref, amount, currency, status, transaction_type,
+                  plan_id, destination_type, destination_details,
+                  created_at, updated_at
+           FROM payment_transactions WHERE id = $1 AND user_id = $2`,
+          [transaction.id, req.userId],
+        );
+        return res.json({ data: toTransactionJson(refreshed.rows[0]) });
+      }
       return res.json({ data: toTransactionJson(transaction) });
     } catch (error) {
       return next(error);
@@ -1503,17 +1556,11 @@ function createApp(
       const transactionResult = await pool.query(
         `INSERT INTO payment_transactions
            (user_id, plan_id, transaction_type, tx_ref, amount, currency,
-            status, return_origin)
-         VALUES ($1, $2, 'deposit', $3, $4, 'MWK', 'pending', $5)
+            status)
+         VALUES ($1, $2, 'deposit', $3, $4, 'MWK', 'pending')
          RETURNING id, tx_ref, amount, currency, status, transaction_type,
                    plan_id, created_at, updated_at`,
-        [
-          req.userId,
-          parsed.data.plan_id,
-          txRef,
-          parsed.data.amount,
-          trustedBrowserOrigin(req),
-        ],
+        [req.userId, parsed.data.plan_id, txRef, parsed.data.amount],
       );
 
       const checkoutUrl = await initiatePayment({
@@ -1521,6 +1568,7 @@ function createApp(
         txRef,
         email: user.email,
         fullName: user.full_name,
+        returnOrigin: trustedBrowserOrigin(req.get('origin')),
       });
 
       return res.status(201).json({
@@ -1562,6 +1610,17 @@ function createApp(
         );
         return res.json({ data: toTransactionJson(refreshed.rows[0]) });
       }
+      if (transaction.status === 'pending' && transaction.transaction_type === 'withdrawal') {
+        await verifyAndUpdatePayout(pool, verifyPayout, transaction);
+        const refreshed = await pool.query(
+          `SELECT id, tx_ref, amount, currency, status, transaction_type,
+                  plan_id, destination_type, destination_details,
+                  created_at, updated_at
+           FROM payment_transactions WHERE id = $1 AND user_id = $2`,
+          [req.params.id, req.userId],
+        );
+        return res.json({ data: toTransactionJson(refreshed.rows[0]) });
+      }
       return res.json({ data: toTransactionJson(transaction) });
     } catch (error) {
       return next(error);
@@ -1578,6 +1637,13 @@ function createApp(
     }
 
     try {
+      const availableDestinations = await payoutOptions();
+      const destinationList = parsed.data.destination_type === 'bank'
+        ? availableDestinations.banks
+        : availableDestinations.mobile_money;
+      if (!destinationList.some((destination) => destination.id === parsed.data.payout_provider_id)) {
+        return res.status(400).json({ error: 'Choose a supported PayChangu payout destination.' });
+      }
       const planResult = await pool.query(
         `SELECT id, current_balance, type, target_amount, target_date,
                 CASE
@@ -1594,16 +1660,20 @@ function createApp(
       if (!plan) {
         return res.status(404).json({ error: 'Savings plan not found.' });
       }
-      if (!plan.withdrawal_ready || Number(plan.current_balance) <= 0) {
+      if (
+        !plan.withdrawal_ready ||
+        Number(plan.current_balance) <= 0 ||
+        parsed.data.amount > Number(plan.current_balance)
+      ) {
         return res.status(409).json({
-          error: 'This savings plan is not ready for withdrawal.',
+          error: 'This amount is above the available balance or the plan is not ready.',
         });
       }
 
       const existing = await pool.query(
         `SELECT id FROM payment_transactions
          WHERE plan_id = $1 AND transaction_type = 'withdrawal'
-           AND status IN ('pending', 'success')
+           AND status = 'pending'
          LIMIT 1`,
         [plan.id],
       );
@@ -1617,8 +1687,9 @@ function createApp(
       const result = await pool.query(
         `INSERT INTO payment_transactions
            (user_id, plan_id, transaction_type, destination_type,
-            destination_details, tx_ref, amount, currency, status)
-         VALUES ($1, $2, 'withdrawal', $3, $4, $5, $6, 'MWK', 'pending')
+            destination_details, destination_name, payout_provider_id,
+            tx_ref, amount, currency, status)
+         VALUES ($1, $2, 'withdrawal', $3, $4, $5, $6, $7, $8, 'MWK', 'pending')
          RETURNING id, tx_ref, amount, currency, status, transaction_type,
                    plan_id, destination_type, destination_details,
                    created_at, updated_at`,
@@ -1627,19 +1698,74 @@ function createApp(
           plan.id,
           parsed.data.destination_type,
           parsed.data.destination_details,
+          parsed.data.destination_name || null,
+          parsed.data.payout_provider_id,
           txRef,
-          Number(plan.current_balance),
+          parsed.data.amount,
         ],
       );
+      let payout;
+      try {
+        const userResult = await pool.query(
+          'SELECT email FROM users WHERE id = $1',
+          [req.userId],
+        );
+        payout = await initiatePayout({
+          amount: parsed.data.amount,
+          chargeId: txRef,
+          type: parsed.data.destination_type,
+          providerId: parsed.data.payout_provider_id,
+          destinationDetails: parsed.data.destination_details,
+          destinationName: parsed.data.destination_name,
+          email: userResult.rows[0]?.email,
+        });
+      } catch (payoutError) {
+        // A network timeout can happen after PayChangu accepted a transfer. Keep
+        // the request pending so it can be verified and never submit it twice.
+        if (payoutError.definitive) {
+          await pool.query(
+            `UPDATE payment_transactions SET status = 'failed', updated_at = NOW()
+             WHERE id = $1 AND status = 'pending'`,
+            [result.rows[0].id],
+          );
+          return res.status(502).json({ error: payoutError.message });
+        }
+        console.error('PayChangu payout submission needs status verification:', payoutError.message);
+        return res.status(202).json({
+          data: toTransactionJson(result.rows[0]),
+          message: 'Payout submitted or awaiting PayChangu status confirmation. Refresh the transaction shortly.',
+        });
+      }
+
+      if (payout?.ref_id) {
+        await pool.query(
+          `UPDATE payment_transactions SET provider_reference = $1
+           WHERE id = $2 AND status = 'pending'`,
+          [String(payout.ref_id), result.rows[0].id],
+        );
+      }
+        await verifyAndUpdatePayout(pool, verifyPayout, {
+        ...result.rows[0],
+        destination_type: parsed.data.destination_type,
+      });
+      const updated = await pool.query(
+        `SELECT id, tx_ref, amount, currency, status, transaction_type,
+                plan_id, destination_type, destination_details,
+                created_at, updated_at
+         FROM payment_transactions WHERE id = $1 AND user_id = $2`,
+        [result.rows[0].id, req.userId],
+      );
       return res.status(201).json({
-        data: toTransactionJson(result.rows[0]),
-        message: 'Withdrawal request recorded and awaiting payout confirmation.',
+        data: toTransactionJson(updated.rows[0]),
+        message: updated.rows[0].status === 'success'
+          ? 'PayChangu confirmed the payout.'
+          : 'PayChangu accepted the payout and it is awaiting confirmation.',
       });
     } catch (error) {
       if (
         error.code === '23505' &&
         error.constraint ===
-          'payment_transactions_one_active_withdrawal_per_plan_unique'
+          'payment_transactions_one_pending_withdrawal_per_plan_unique'
       ) {
         return res.status(409).json({
           error: 'A withdrawal for this savings plan has already been requested.',
@@ -1692,6 +1818,46 @@ async function verifyAndUpdatePayment(pool, verifyPayment, transaction) {
   );
 }
 
+async function verifyAndUpdatePayout(
+  pool,
+  verifyPayout,
+  transaction,
+) {
+  const payout = await verifyPayout(transaction.tx_ref, transaction.destination_type);
+  if (
+    (payout.charge_id && payout.charge_id !== transaction.tx_ref) ||
+    Number(payout.amount) !== Number(transaction.amount)
+  ) {
+    throw new Error('PayChangu payout details do not match the recorded withdrawal.');
+  }
+  const rawStatus = String(payout.status || '').toLowerCase();
+  const status = ['success', 'successful', 'completed'].includes(rawStatus)
+    ? 'success'
+    : ['failed', 'cancelled', 'canceled'].includes(rawStatus)
+      ? 'failed'
+      : 'pending';
+  await pool.query(
+    `WITH target_plan AS (
+       SELECT id, current_balance FROM savings_plans
+       WHERE id = $4 FOR UPDATE
+     ), updated_transaction AS (
+       UPDATE payment_transactions
+       SET status = $1, updated_at = NOW()
+       WHERE id = $2 AND status = 'pending'
+         AND ($1 <> 'success' OR EXISTS (
+           SELECT 1 FROM target_plan WHERE current_balance >= $3
+         ))
+       RETURNING plan_id, amount, status
+     )
+     UPDATE savings_plans
+     SET current_balance = current_balance - updated_transaction.amount
+     FROM updated_transaction
+     WHERE savings_plans.id = updated_transaction.plan_id
+       AND updated_transaction.status = 'success'`,
+    [status, transaction.id, transaction.amount, transaction.plan_id],
+  );
+}
+
 function toTransactionJson(row) {
   return {
     id: row.id,
@@ -1715,6 +1881,7 @@ function toUserJson(row) {
     email: row.email,
     full_name: row.full_name,
     phone_number: row.phone_number,
+    profile_picture_url: row.profile_picture_url || null,
     created_at: row.created_at,
     role: isAdminUser(row) ? 'admin' : 'customer',
   };
@@ -1748,5 +1915,5 @@ function toSavingsPlanJson(row) {
   };
 }
 
-module.exports = { createApp, notifyReadyPlans };
+module.exports = { createApp };
 

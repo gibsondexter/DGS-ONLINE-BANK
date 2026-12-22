@@ -90,6 +90,18 @@ class AuthRepositoryImpl implements AuthRepository {
     await _apiClient.post('/auth/update-phone', {'phone_number': phoneNumber});
   }
 
+  @override
+  Future<UserEntity> updateProfilePicture(String? profilePictureUrl) async {
+    final response = await _apiClient.post('/auth/update-profile-picture', {
+      'profile_picture_url': profilePictureUrl,
+    });
+    final rawUser = response['user'];
+    if (rawUser is! Map) {
+      throw const FormatException('The API returned an invalid user profile.');
+    }
+    return UserModel.fromJson(Map<String, dynamic>.from(rawUser));
+  }
+
   Future<UserEntity> _saveSession(Map<String, dynamic> response) async {
     final rawUser = response['user'];
     final token = response['token'];

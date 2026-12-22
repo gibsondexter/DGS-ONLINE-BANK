@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT,
   full_name TEXT NOT NULL,
   phone_number TEXT,
+  profile_picture_url TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -70,7 +71,8 @@ CREATE TABLE IF NOT EXISTS payment_transactions (
     CHECK (transaction_type IN ('deposit', 'withdrawal')),
   destination_type TEXT CHECK (destination_type IN ('bank', 'mobile_money')),
   destination_details TEXT,
-  return_origin TEXT,
+  destination_name TEXT,
+  payout_provider_id TEXT,
   tx_ref TEXT NOT NULL UNIQUE,
   provider_reference TEXT UNIQUE,
   amount NUMERIC(14, 2) NOT NULL CHECK (amount > 0),
@@ -91,15 +93,18 @@ ALTER TABLE payment_transactions
 ALTER TABLE payment_transactions
   ADD COLUMN IF NOT EXISTS destination_details TEXT;
 ALTER TABLE payment_transactions
-  ADD COLUMN IF NOT EXISTS return_origin TEXT;
+  ADD COLUMN IF NOT EXISTS destination_name TEXT;
+ALTER TABLE payment_transactions
+  ADD COLUMN IF NOT EXISTS payout_provider_id TEXT;
 
 CREATE INDEX IF NOT EXISTS payment_transactions_user_created_idx
   ON payment_transactions (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS payment_transactions_created_status_idx
   ON payment_transactions (created_at DESC, status);
-CREATE UNIQUE INDEX IF NOT EXISTS payment_transactions_one_active_withdrawal_per_plan_unique
+DROP INDEX IF EXISTS payment_transactions_one_active_withdrawal_per_plan_unique;
+CREATE UNIQUE INDEX IF NOT EXISTS payment_transactions_one_pending_withdrawal_per_plan_unique
   ON payment_transactions (plan_id)
-  WHERE transaction_type = 'withdrawal' AND status IN ('pending', 'success');
+  WHERE transaction_type = 'withdrawal' AND status = 'pending';
 
 CREATE TABLE IF NOT EXISTS admin_audit_logs (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
