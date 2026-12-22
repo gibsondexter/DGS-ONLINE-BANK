@@ -565,7 +565,7 @@ function createApp(
       }
     },
   );
-  app.use(express.json({ limit: '32kb' }));
+  app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: false, limit: '32kb' }));
 
   const handlePayChanguReturn = async (req, res, next) => {
@@ -906,6 +906,7 @@ function createApp(
     const parsed = z.object({
       profile_picture_url: z.union([
         z.string().trim().url().max(2048).refine((value) => /^https?:\/\//i.test(value)),
+        z.string().max(1500000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/),
         z.null(),
       ]),
     }).safeParse(req.body);

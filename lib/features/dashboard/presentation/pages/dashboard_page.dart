@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/theme/app_theme.dart';
@@ -24,6 +26,7 @@ class DashboardPage extends StatefulWidget {
 
 class _DashboardPageState extends State<DashboardPage>
     with WidgetsBindingObserver {
+  final ImagePicker _imagePicker = ImagePicker();
   bool _hasLoadedPlans = false;
   bool _hasLoadedTransactions = false;
   bool _isStartingDeposit = false;
@@ -299,9 +302,9 @@ class _DashboardPageState extends State<DashboardPage>
                     CircleAvatar(
                       radius: 26,
                       backgroundColor: Colors.white24,
-                      backgroundImage: user?.profilePictureUrl == null
-                          ? null
-                          : NetworkImage(user!.profilePictureUrl!),
+                      backgroundImage: _profileImageProvider(
+                        user?.profilePictureUrl,
+                      ),
                       child: user?.profilePictureUrl == null
                           ? const Icon(Icons.person_outline, color: Colors.white)
                           : null,
@@ -419,9 +422,7 @@ class _DashboardPageState extends State<DashboardPage>
         CircleAvatar(
           radius: 44,
           backgroundColor: const Color(0xFFF1F4F7),
-          backgroundImage: user?.profilePictureUrl == null
-              ? null
-              : NetworkImage(user!.profilePictureUrl!),
+          backgroundImage: _profileImageProvider(user?.profilePictureUrl),
           child: user?.profilePictureUrl == null
               ? const Icon(
                   Icons.person_outline,
@@ -488,6 +489,16 @@ class _DashboardPageState extends State<DashboardPage>
     );
   }
 
+  ImageProvider<Object>? _profileImageProvider(String? picture) {
+    if (picture == null || picture.isEmpty) return null;
+    if (picture.startsWith('data:image/')) {
+      final comma = picture.indexOf(',');
+      if (comma > 0) return MemoryImage(base64Decode(picture.substring(comma + 1)));
+      return null;
+    }
+    return NetworkImage(picture);
+  }
+
   Future<void> _editProfilePicture() async {
     final user = context.read<AuthProvider>().user;
     if (user == null) return;
@@ -506,6 +517,50 @@ class _DashboardPageState extends State<DashboardPage>
           ),
         ),
         actions: [
+          TextButton.icon(
+            onPressed: () async {
+              try {
+                final image = await _imagePicker.pickImage(
+                  source: ImageSource.gallery,
+                  maxWidth: 600,
+                  maxHeight: 600,
+                  imageQuality: 70,
+                );
+                if (image == null) return;
+                final bytes = await image.readAsBytes();
+                if (bytes.length > 1000000) {
+                  if (!dialogContext.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Choose a smaller image (under 1 MB).'),
+                    ),
+                  );
+                  return;
+                }
+                final extension = image.name.toLowerCase().split('.').last;
+                final mimeType = switch (extension) {
+                  'png' => 'image/png',
+                  'webp' => 'image/webp',
+                  _ => 'image/jpeg',
+                };
+                if (!dialogContext.mounted) return;
+                Navigator.pop(
+                  dialogContext,
+                  (
+                    remove: false,
+                    url: 'data:$mimeType;base64,${base64Encode(bytes)}',
+                  ),
+                );
+              } catch (error) {
+                if (!dialogContext.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Could not select photo: $error')),
+                );
+              }
+            },
+            icon: const Icon(Icons.photo_library_outlined),
+            label: const Text('Choose from gallery'),
+          ),
           if (user.profilePictureUrl != null)
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, (remove: true, url: null)),
@@ -531,7 +586,11 @@ class _DashboardPageState extends State<DashboardPage>
     final url = result.remove ? null : result.url;
     if (url != null) {
       final uri = Uri.tryParse(url);
-      if (uri == null || !uri.hasAuthority || !{'http', 'https'}.contains(uri.scheme)) {
+      final isDataImage = url.startsWith('data:image/') && url.length <= 1500000;
+      if (!isDataImage &&
+          (uri == null ||
+              !uri.hasAuthority ||
+              !{'http', 'https'}.contains(uri.scheme))) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Enter a valid HTTP or HTTPS image URL.')),
         );
