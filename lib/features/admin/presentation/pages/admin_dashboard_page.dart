@@ -343,6 +343,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                             ? 'Balance MWK ${plan['current_balance']} / Withdrawal date ${plan['target_date']}'
                             : 'Balance MWK ${plan['current_balance']} / Target MWK ${plan['target_amount']}',
                       ),
+                      trailing: IconButton(
+                        tooltip: 'Edit savings plan',
+                        onPressed: () => _editCustomerPlan(customer, plan),
+                        icon: const Icon(Icons.edit_outlined),
+                      ),
                     ),
                   ),
                   const Divider(height: 24),
@@ -435,6 +440,164 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Could not load customer summary: $error')),
+      );
+    }
+  }
+
+  Future<void> _editCustomerPlan(
+    AdminCustomer customer,
+    Map<String, dynamic> plan,
+  ) async {
+    final nameController = TextEditingController(
+      text: plan['name'] as String? ?? '',
+    );
+    final targetController = TextEditingController(
+      text: plan['target_amount']?.toString() ?? '',
+    );
+    final dailyController = TextEditingController(
+      text: plan['daily_amount']?.toString() ?? '0',
+    );
+    var type = plan['type'] as String? ?? 'amountReached';
+    final rawTargetDate = plan['target_date'];
+    DateTime? targetDate = rawTargetDate == null
+        ? null
+        : DateTime.tryParse(rawTargetDate.toString());
+
+    final editedPlan = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Edit savings plan'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameController,
+                  decoration: const InputDecoration(labelText: 'Plan name'),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: type,
+                  decoration: const InputDecoration(labelText: 'Goal type'),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'amountReached',
+                      child: Text('Target amount'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'dateReached',
+                      child: Text('Target date'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setDialogState(() => type = value);
+                  },
+                ),
+                const SizedBox(height: 12),
+                if (type == 'amountReached')
+                  TextField(
+                    controller: targetController,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'Target amount (MWK)',
+                    ),
+                  )
+                else
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final selected = await showDatePicker(
+                        context: dialogContext,
+                        initialDate: targetDate ?? DateTime.now(),
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(2100),
+                      );
+                      if (selected != null) {
+                        setDialogState(() => targetDate = selected);
+                      }
+                    },
+                    icon: const Icon(Icons.calendar_today_outlined),
+                    label: Text(
+                      targetDate == null
+                          ? 'Select target date'
+                          : MaterialLocalizations.of(context)
+                              .formatMediumDate(targetDate!),
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: dailyController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Daily deposit (MWK)',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Current balance: MWK ${plan['current_balance']}. Completed transactions are unchanged.',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final targetAmount = double.tryParse(targetController.text);
+                final dailyAmount = double.tryParse(dailyController.text);
+                if (nameController.text.trim().length < 3 ||
+                    dailyAmount == null ||
+                    dailyAmount < 0 ||
+                    (type == 'amountReached' &&
+                        (targetAmount == null || targetAmount <= 0)) ||
+                    (type == 'dateReached' && targetDate == null)) {
+                  return;
+                }
+                Navigator.pop(dialogContext, {
+                  'name': nameController.text.trim(),
+                  'type': type,
+                  'target_amount': type == 'amountReached' ? targetAmount : null,
+                  'target_date': type == 'dateReached'
+                      ? targetDate!.toIso8601String().substring(0, 10)
+                      : null,
+                  'daily_amount': dailyAmount,
+                });
+              },
+              child: const Text('Save changes'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nameController.dispose();
+    targetController.dispose();
+    dailyController.dispose();
+    if (editedPlan == null || !mounted) return;
+
+    try {
+      await _repository.updateCustomerPlan(
+        customerId: customer.id,
+        planId: plan['id'] as String,
+        plan: editedPlan,
+      );
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Savings plan updated.')),
+      );
+      await _showCustomerSummary(customer);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not update savings plan: $error')),
       );
     }
   }

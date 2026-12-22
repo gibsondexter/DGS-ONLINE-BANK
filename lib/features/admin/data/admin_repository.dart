@@ -288,6 +288,17 @@ class AdminRepository {
     return Map<String, dynamic>.from(data);
   }
 
+  Future<void> updateCustomerPlan({
+    required String customerId,
+    required String planId,
+    required Map<String, dynamic> plan,
+  }) async {
+    await _apiClient.post(
+      '/admin/customers/$customerId/plans/$planId',
+      plan,
+    );
+  }
+
   Future<List<AdminTransaction>> getTransactions() async {
     final response = await _apiClient.get('/admin/transactions?limit=100');
     return _parseList(response, AdminTransaction.fromJson);

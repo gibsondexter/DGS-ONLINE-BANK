@@ -1216,6 +1216,64 @@ function createApp(
     }
   });
 
+  adminRouter.post('/customers/:customerId/plans/:planId', async (req, res, next) => {
+    const parsed = savingsPlanSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid savings plan details.', details: parsed.error.flatten() });
+    }
+
+    try {
+      const customerResult = await pool.query(
+        `SELECT id FROM users WHERE id = $1
+         AND role <> 'admin' AND LOWER(email) <> ALL($2::text[])`,
+        [req.params.customerId, Array.from(getAdminEmails())],
+      );
+      if (customerResult.rowCount === 0) {
+        return res.status(404).json({ error: 'Customer account not found.' });
+      }
+
+      const pendingWithdrawal = await pool.query(
+        `SELECT 1 FROM payment_transactions
+         WHERE plan_id = $1 AND transaction_type = 'withdrawal' AND status = 'pending'
+         LIMIT 1`,
+        [req.params.planId],
+      );
+      if (pendingWithdrawal.rowCount > 0) {
+        return res.status(409).json({ error: 'This plan cannot be edited while a withdrawal is pending.' });
+      }
+
+      const updated = await pool.query(
+        `UPDATE savings_plans
+         SET name = $1, target_amount = $2, target_date = $3,
+             daily_amount = $4, type = $5
+         WHERE id = $6 AND user_id = $7
+         RETURNING id, user_id, name, target_amount, target_date,
+                   current_balance, daily_amount, type, is_locked, created_at`,
+        [
+          parsed.data.name,
+          parsed.data.target_amount,
+          parsed.data.target_date || null,
+          parsed.data.daily_amount,
+          parsed.data.type,
+          req.params.planId,
+          req.params.customerId,
+        ],
+      );
+      if (updated.rowCount === 0) {
+        return res.status(404).json({ error: 'Savings plan not found for this customer.' });
+      }
+      await recordAdminAccess(
+        pool,
+        req.userId,
+        'customer.plan_updated',
+        req.params.customerId,
+      );
+      return res.json({ data: toSavingsPlanJson(updated.rows[0]) });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   adminRouter.get('/transactions', async (req, res, next) => {
     const parsed = adminListQuerySchema.safeParse(req.query);
     if (!parsed.success) {
