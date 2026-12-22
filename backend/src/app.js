@@ -385,21 +385,20 @@ function isValidWebhookSignature(rawBody, signature, secret) {
   return provided.length === expected.length && timingSafeEqual(expected, provided);
 }
 
-function renderPayChanguReturn(req, res) {
-  const params = req.method === 'POST' ? req.body : req.query;
-  const parsed = paymentReturnSchema.safeParse({
+function parsePayChanguReturn(req) {
+  const params = { ...req.query, ...(req.body || {}) };
+  return paymentReturnSchema.safeParse({
     tx_ref: params?.tx_ref,
     status: params?.status,
   });
-  if (!parsed.success) {
-    return res.status(400).type('text/plain').send('Invalid PayChangu return details.');
-  }
+}
 
-  const status = ['success', 'failed', 'pending'].includes(parsed.data.status)
-    ? parsed.data.status
+function renderPayChanguReturnPage(res, txRef, providerStatus) {
+  const status = ['success', 'failed', 'pending'].includes(providerStatus)
+    ? providerStatus
     : 'pending';
   const appLink = new URL('dgs-online-bank://payment-return');
-  appLink.searchParams.set('tx_ref', parsed.data.tx_ref);
+  appLink.searchParams.set('tx_ref', txRef);
   appLink.searchParams.set('status', status);
   const escapedLink = appLink.toString().replaceAll('&', '&amp;').replaceAll('"', '&quot;');
 
@@ -430,6 +429,29 @@ function createApp(
     .map((origin) => origin.trim())
     .filter(Boolean);
   const allowAllOrigins = configuredOrigins.includes('*');
+
+  function trustedBrowserOrigin(req) {
+    const origin = req.get('origin');
+    if (!origin) return null;
+    try {
+      const parsed = new URL(origin);
+      const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(
+        parsed.hostname,
+      );
+      const isAllowed = configuredOrigins.includes(origin) || localHost;
+      if (
+        parsed.origin !== origin ||
+        (parsed.protocol !== 'https:' &&
+          !(localHost && parsed.protocol === 'http:')) ||
+        !isAllowed
+      ) {
+        return null;
+      }
+      return parsed.origin;
+    } catch {
+      return null;
+    }
+  }
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -508,12 +530,60 @@ function createApp(
   app.use(express.json({ limit: '32kb' }));
   app.use(express.urlencoded({ extended: false, limit: '32kb' }));
 
+  const handlePayChanguReturn = async (req, res, next) => {
+    const parsed = parsePayChanguReturn(req);
+    if (!parsed.success) {
+      return res.status(400).type('text/plain').send('Invalid PayChangu return details.');
+    }
+    try {
+      const result = await pool.query(
+        `SELECT return_origin FROM payment_transactions
+         WHERE tx_ref = $1 AND transaction_type = 'deposit'`,
+        [parsed.data.tx_ref],
+      );
+      const transaction = result.rows[0];
+      if (!transaction) {
+        return res.status(404).type('text/plain').send('Payment transaction not found.');
+      }
+      const returnOrigin = transaction.return_origin;
+      if (returnOrigin) {
+        let safeOrigin;
+        try {
+          const candidate = new URL(returnOrigin);
+          if (candidate.origin === returnOrigin && candidate.pathname === '/') {
+            safeOrigin = candidate.origin;
+          }
+        } catch {
+          safeOrigin = undefined;
+        }
+        if (safeOrigin) {
+          const appUrl = new URL(safeOrigin);
+          appUrl.searchParams.set('payment_tx_ref', parsed.data.tx_ref);
+          const providerStatus = ['success', 'failed', 'pending'].includes(
+            parsed.data.status,
+          )
+            ? parsed.data.status
+            : 'pending';
+          appUrl.searchParams.set('payment_status', providerStatus);
+          res.set('Cache-Control', 'no-store');
+          return res.redirect(303, appUrl.toString());
+        }
+      }
+      return renderPayChanguReturnPage(
+        res,
+        parsed.data.tx_ref,
+        parsed.data.status,
+      );
+    } catch (error) {
+      return next(error);
+    }
+  };
   app.route('/api/paychangu/callback')
-    .get(renderPayChanguReturn)
-    .post(renderPayChanguReturn);
+    .get(handlePayChanguReturn)
+    .post(handlePayChanguReturn);
   app.route('/api/paychangu/return')
-    .get(renderPayChanguReturn)
-    .post(renderPayChanguReturn);
+    .get(handlePayChanguReturn)
+    .post(handlePayChanguReturn);
 
   app.get('/health', async (_req, res, next) => {
     try {
@@ -1432,11 +1502,18 @@ function createApp(
       const txRef = randomUUID();
       const transactionResult = await pool.query(
         `INSERT INTO payment_transactions
-           (user_id, plan_id, transaction_type, tx_ref, amount, currency, status)
-         VALUES ($1, $2, 'deposit', $3, $4, 'MWK', 'pending')
+           (user_id, plan_id, transaction_type, tx_ref, amount, currency,
+            status, return_origin)
+         VALUES ($1, $2, 'deposit', $3, $4, 'MWK', 'pending', $5)
          RETURNING id, tx_ref, amount, currency, status, transaction_type,
                    plan_id, created_at, updated_at`,
-        [req.userId, parsed.data.plan_id, txRef, parsed.data.amount],
+        [
+          req.userId,
+          parsed.data.plan_id,
+          txRef,
+          parsed.data.amount,
+          trustedBrowserOrigin(req),
+        ],
       );
 
       const checkoutUrl = await initiatePayment({

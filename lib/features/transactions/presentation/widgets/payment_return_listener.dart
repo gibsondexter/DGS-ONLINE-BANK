@@ -30,6 +30,7 @@ class _PaymentReturnListenerState extends State<PaymentReturnListener> {
     _authProvider = context.read<AuthProvider>();
     _authProvider.addListener(_processPendingReturn);
     _linkSubscription = _appLinks.uriLinkStream.listen(_handleUri);
+    _handleUri(Uri.base);
     unawaited(_readInitialLink());
   }
 
@@ -43,10 +44,12 @@ class _PaymentReturnListenerState extends State<PaymentReturnListener> {
   }
 
   void _handleUri(Uri uri) {
-    if (uri.scheme != 'dgs-online-bank' || uri.host != 'payment-return') {
-      return;
+    String? reference;
+    if (uri.scheme == 'dgs-online-bank' && uri.host == 'payment-return') {
+      reference = uri.queryParameters['tx_ref'];
+    } else {
+      reference = uri.queryParameters['payment_tx_ref'];
     }
-    final reference = uri.queryParameters['tx_ref'];
     if (reference == null ||
         !RegExp(
           r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',

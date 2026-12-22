@@ -148,6 +148,7 @@ const pool = {
         amount: sql.includes("'withdrawal'") ? values[5] : values[3],
         currency: 'MWK',
         status: 'pending',
+        return_origin: sql.includes("'withdrawal'") ? null : values[4] ?? null,
         provider_reference: null,
         created_at: new Date(),
         updated_at: new Date(),
@@ -601,6 +602,7 @@ test('authenticates users and protects their savings plans', async () => {
     headers: {
       'content-type': 'application/json',
       authorization: `Bearer ${token}`,
+      origin: 'http://localhost:7357',
     },
     body: JSON.stringify({
       amount: 2500,
@@ -614,9 +616,12 @@ test('authenticates users and protects their savings plans', async () => {
 
   const returnPageResponse = await request(
     `/api/paychangu/return?tx_ref=${encodeURIComponent(deposit.reference)}&status=failed`,
+    { redirect: 'manual' },
   );
-  assert.equal(returnPageResponse.status, 200);
-  assert.match(await returnPageResponse.text(), /dgs-online-bank:\/\/payment-return/);
+  assert.equal(returnPageResponse.status, 303);
+  const webReturn = new URL(returnPageResponse.headers.get('location'));
+  assert.equal(webReturn.origin, 'http://localhost:7357');
+  assert.equal(webReturn.searchParams.get('payment_tx_ref'), deposit.reference);
 
   const returnedTransactionResponse = await request(
     `/api/transactions/by-reference/${deposit.reference}`,

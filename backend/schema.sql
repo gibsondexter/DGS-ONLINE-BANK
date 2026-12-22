@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS payment_transactions (
     CHECK (transaction_type IN ('deposit', 'withdrawal')),
   destination_type TEXT CHECK (destination_type IN ('bank', 'mobile_money')),
   destination_details TEXT,
+  return_origin TEXT,
   tx_ref TEXT NOT NULL UNIQUE,
   provider_reference TEXT UNIQUE,
   amount NUMERIC(14, 2) NOT NULL CHECK (amount > 0),
@@ -89,6 +90,8 @@ ALTER TABLE payment_transactions
   CHECK (destination_type IN ('bank', 'mobile_money'));
 ALTER TABLE payment_transactions
   ADD COLUMN IF NOT EXISTS destination_details TEXT;
+ALTER TABLE payment_transactions
+  ADD COLUMN IF NOT EXISTS return_origin TEXT;
 
 CREATE INDEX IF NOT EXISTS payment_transactions_user_created_idx
   ON payment_transactions (user_id, created_at DESC);
